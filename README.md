@@ -45,7 +45,9 @@ err := givet.Run(r.Context(), reg,
 )
 ```
 
-See `example_test.go` for a complete HTTP handler.
+See `example_test.go` for a complete HTTP handler, and
+[`examples/petclinic`](examples/petclinic) for givet behind an
+[ogen](https://github.com/ogen-go/ogen)-generated OpenAPI server.
 
 ## Design
 

@@ -35,3 +35,31 @@ jobs:
 
       - name: Test
         run: go test -race ./...
+
+  example-petclinic:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: examples/petclinic
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: examples/petclinic/go.mod
+          cache-dependency-path: examples/petclinic/go.sum
+
+      - name: Check generated code is up to date
+        run: |
+          go generate ./...
+          if [ -n "$(git status --porcelain .)" ]; then
+            echo "Generated code is stale; run go generate in examples/petclinic:"
+            git status --porcelain .
+            exit 1
+          fi
+
+      - name: Vet
+        run: go vet ./...
+
+      - name: Test
+        run: go test -race ./...

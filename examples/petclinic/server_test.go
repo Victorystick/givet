@@ -1,0 +1,205 @@
+package petclinic
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"net/http/httptest"
+	"sync"
+	"testing"
+	"time"
+
+	"github.com/Victorystick/givet/examples/petclinic/api"
+)
+
+// fakeBackends serves fixed data with a small delay per call. It counts
+// calls and records the peak number of calls in flight.
+type fakeBackends struct {
+	insurerDown bool
+
+	mu       sync.Mutex
+	calls    map[string]int
+	inFlight int
+	peak     int
+}
+
+var (
+	day      = func(d int) time.Time { return time.Date(2026, 12, d, 0, 0, 0, 0, time.UTC) }
+	pets     = map[PetID]Pet{1: {1, "Rex", "dog", 10}, 2: {2, "Tom", "cat", 10}, 3: {3, "Stray", "cat", 99}}
+	owners   = map[OwnerID]Owner{10: {10, "Ada"}}
+	schedule = map[PetID][]Appointment{1: {{day(3), "vaccination"}, {day(17), "check-up"}}}
+)
+
+func (f *fakeBackends) enter(name string) func() {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.calls == nil {
+		f.calls = map[string]int{}
+	}
+	f.calls[name]++
+	f.inFlight++
+	f.peak = max(f.peak, f.inFlight)
+	return func() {
+		time.Sleep(10 * time.Millisecond)
+		f.mu.Lock()
+		f.inFlight--
+		f.mu.Unlock()
+	}
+}
+
+func (f *fakeBackends) Pet(_ context.Context, id PetID) (Pet, error) {
+	defer f.enter("Pet")()
+	if p, ok := pets[id]; ok {
+		return p, nil
+	}
+	return Pet{}, ErrNotFound
+}
+
+func (f *fakeBackends) PetsOf(_ context.Context, id OwnerID) ([]Pet, error) {
+	defer f.enter("PetsOf")()
+	var out []Pet
+	for i := PetID(1); i <= PetID(len(pets)); i++ {
+		if pets[i].Owner == id {
+			out = append(out, pets[i])
+		}
+	}
+	return out, nil
+}
+
+func (f *fakeBackends) Owner(_ context.Context, id OwnerID) (Owner, error) {
+	defer f.enter("Owner")()
+	if o, ok := owners[id]; ok {
+		return o, nil
+	}
+	return Owner{}, ErrNotFound
+}
+
+func (f *fakeBackends) Appointments(_ context.Context, id PetID) ([]Appointment, error) {
+	defer f.enter("Appointments")()
+	return schedule[id], nil
+}
+
+func (f *fakeBackends) Insurance(_ context.Context, id PetID) (Insurance, error) {
+	defer f.enter("Insurance")()
+	if f.insurerDown {
+		return Insurance{}, errors.New("insurer unavailable")
+	}
+	return Insurance{Provider: "PetSure", Policy: "P-1"}, nil
+}
+
+// newClient serves the API over HTTP and returns the generated client.
+func newClient(t *testing.T, b Backends) *api.Client {
+	t.Helper()
+	srv, err := NewServer(b)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ts := httptest.NewServer(srv)
+	t.Cleanup(ts.Close)
+	c, err := api.NewClient(ts.URL, api.WithClient(ts.Client()))
+	if err != nil {
+		t.Fatal(err)
+	}
+	return c
+}
+
+func TestPetProfile(t *testing.T) {
+	b := &fakeBackends{}
+	res, err := newClient(t, b).GetPetProfile(context.Background(), api.GetPetProfileParams{PetId: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, ok := res.(*api.PetProfile)
+	if !ok {
+		t.Fatalf("got %T, want *api.PetProfile", res)
+	}
+	if p.Pet.Name != "Rex" || p.Owner.Name != "Ada" {
+		t.Errorf("pet, owner = %v, %v", p.Pet, p.Owner)
+	}
+	if len(p.Appointments) != 2 || !p.Appointments[0].Date.Equal(day(3)) || p.Appointments[1].Reason != "check-up" {
+		t.Errorf("appointments = %v", p.Appointments)
+	}
+	if ins, ok := p.Insurance.Get(); !ok || ins.Policy != "P-1" {
+		t.Errorf("insurance = %v", p.Insurance)
+	}
+
+	// Each backend is called once, and Pet, Appointments and Insurance
+	// overlap because they depend only on the PetID.
+	for _, name := range []string{"Pet", "Owner", "Appointments", "Insurance"} {
+		if n := b.calls[name]; n != 1 {
+			t.Errorf("%s called %d times, want 1", name, n)
+		}
+	}
+	if b.calls["PetsOf"] != 0 {
+		t.Error("PetsOf called; it isn't needed for a pet profile")
+	}
+	if b.peak < 3 {
+		t.Errorf("at most %d backend calls overlapped, want 3", b.peak)
+	}
+}
+
+func TestPetProfileWithoutInsurance(t *testing.T) {
+	res, err := newClient(t, &fakeBackends{insurerDown: true}).GetPetProfile(context.Background(), api.GetPetProfileParams{PetId: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, ok := res.(*api.PetProfile)
+	if !ok {
+		t.Fatalf("got %T, want *api.PetProfile", res)
+	}
+	if p.Insurance.IsSet() {
+		t.Errorf("insurance = %v, want it omitted", p.Insurance)
+	}
+}
+
+func TestPetProfileNotFound(t *testing.T) {
+	res, err := newClient(t, &fakeBackends{}).GetPetProfile(context.Background(), api.GetPetProfileParams{PetId: 404})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if e, ok := res.(*api.Error); !ok || e.Message != "no such pet" {
+		t.Errorf("got %#v, want 404 no such pet", res)
+	}
+}
+
+func TestPetWithUnknownOwnerIsServerError(t *testing.T) {
+	// Pet 3's owner doesn't exist. That's a server-side inconsistency, not a
+	// missing pet, so it must not become a 404.
+	srv, err := NewServer(&fakeBackends{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	rec := httptest.NewRecorder()
+	srv.ServeHTTP(rec, httptest.NewRequest("GET", "/pets/3", nil))
+	if rec.Code != http.StatusInternalServerError {
+		t.Errorf("status = %d, want 500; body: %s", rec.Code, rec.Body)
+	}
+}
+
+func TestOwnerProfile(t *testing.T) {
+	b := &fakeBackends{}
+	res, err := newClient(t, b).GetOwnerProfile(context.Background(), api.GetOwnerProfileParams{OwnerId: 10})
+	if err != nil {
+		t.Fatal(err)
+	}
+	o, ok := res.(*api.OwnerProfile)
+	if !ok {
+		t.Fatalf("got %T, want *api.OwnerProfile", res)
+	}
+	if o.Owner.Name != "Ada" || len(o.Pets) != 2 || o.Pets[0].Name != "Rex" || o.Pets[1].Name != "Tom" {
+		t.Errorf("profile = %+v", o)
+	}
+	if b.calls["Pet"] != 0 || b.calls["Appointments"] != 0 {
+		t.Errorf("pet-profile backends called for an owner profile: %v", b.calls)
+	}
+}
+
+func TestOwnerProfileNotFound(t *testing.T) {
+	res, err := newClient(t, &fakeBackends{}).GetOwnerProfile(context.Background(), api.GetOwnerProfileParams{OwnerId: 404})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if e, ok := res.(*api.Error); !ok || e.Message != "no such owner" {
+		t.Errorf("got %#v, want 404 no such owner", res)
+	}
+}
