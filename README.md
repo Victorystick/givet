@@ -1,7 +1,6 @@
 # givet
 
 [![Go Reference](https://pkg.go.dev/badge/github.com/victorystick/givet.svg)](https://pkg.go.dev/github.com/victorystick/givet)
-[![Go Report Card](https://goreportcard.com/badge/github.com/victorystick/givet)](https://goreportcard.com/report/github.com/victorystick/givet)
 
 *Givet* is Swedish for "given" or "of course": your dependencies are simply given.
 
