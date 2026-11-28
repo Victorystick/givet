@@ -1,0 +1,115 @@
+# reqgraph
+
+An exploration of a per-request, typed dependency-injection graph for Go.
+
+A registry of **providers**, built once at startup, describes how to produce
+values. Each value is identified only by its Go type. Every request then calls
+`Run` with **seeds** (values the request supplies) and **outputs** (where to
+write the results). Each needed node is evaluated at most once per run, in its
+own goroutine, and starts as soon as its inputs are ready.
+
+```go
+reg := reqgraph.NewRegistry()
+
+reqgraph.Provide(reg, func(ctx context.Context, in struct{ S SessionID }) (User, error) {
+    return loadUser(ctx, in.S)
+})
+
+// No inputs: starts immediately, in parallel with User.
+reqgraph.Provide(reg, func(ctx context.Context, _ struct{}) (profileResp, error) {
+    return fetchProfile(ctx)
+})
+
+reqgraph.Provide(reg, func(ctx context.Context, in struct {
+    U     User
+    P     profileResp
+    Flags reqgraph.Lazy[Flags] // fetched only if Get is called
+}) (Greeting, error) {
+    ...
+})
+
+// Per request:
+var resp struct {
+    User     User
+    Greeting Greeting
+}
+err := reqgraph.Run(r.Context(), reg,
+    reqgraph.Seed(SessionID(id)),
+    reqgraph.Into(&resp.User),
+    reqgraph.Into(&resp.Greeting),
+)
+```
+
+See `example_test.go` for a complete HTTP handler.
+
+## Design
+
+- **Types are keys.** Use distinct named types for distinct values
+  (`type ActiveUsers []User`). Unexported types work and act as package-private
+  nodes: only the defining package can provide or depend on them.
+- **Struct inputs, not a service locator.** A provider declares its
+  dependencies as the fields of its input struct, so they are visible in its
+  signature. A provider is a plain function and can be tested by calling it
+  with values. The alternative, a `Use[T]()` call inside the body, hides
+  dependencies and makes static checks impossible.
+  - `Provide[In, R]` takes a typed function, so its shape is checked at compile
+    time. Reflection is used only to read `In`'s fields once at registration
+    and to fill `In` per call.
+  - Use `struct{}` for a node with no inputs.
+- **`Lazy[T]` is the only wrapper.** `Get() (T, error)` fetches on demand,
+  which makes a dependency conditional. A failed `Get` doesn't fail the caller
+  unless the caller returns the error, so `Lazy` also covers "tolerate a failed
+  dependency". There is no separate `Optional`.
+- **Scheduling.** `Run` follows the non-lazy edges back from the outputs and
+  starts every needed node right away. Each node waits on its own inputs, so
+  independent work overlaps automatically. To overlap an extra piece of I/O,
+  make it its own node.
+- **Failure is partial.** If a non-lazy input fails, the node isn't called and
+  fails with a `*DepError` that wraps the cause, so `errors.Is` and `errors.As`
+  work through chains. `Run` returns `errors.Join` of a `*OutputError` per
+  failed output; outputs that succeeded keep their values. Panics are recovered
+  into `*PanicError`.
+- **Validation.** `Validate` freezes the registry and rejects cycles, counting
+  lazy edges, since forcing a lazy input inside a cycle would deadlock. Each
+  `Run` first checks for missing providers (because a type may be seeded
+  instead), for conflicting seeds, and for overlapping output targets, before
+  starting anything.
+- **Context.** Nodes receive the run's context, not the context of whoever
+  first needed them. After the outputs finish, `Run` cancels that context and
+  waits for any node still running, so nothing outlives `Run` as long as nodes
+  respect `ctx`. Output targets must not be read until `Run` returns.
+
+## Performance
+
+`BenchmarkRun` (about 20 trivial nodes, 10 outputs) takes about 24 µs and 155
+allocations per run on a 2-core Xeon, which is roughly 1 µs per node. Most of
+that is a goroutine and a channel per node, not reflection. That is negligible
+next to real I/O.
+
+## Prior art
+
+- **Dagger Producers** (Java): asynchronous DI for one graph per request.
+  This is the closest match.
+- **uber-go/fx and dig**: reflection-based DI with `fx.In` parameter structs,
+  but aimed at the application's lifetime and with an untyped
+  `Provide(...interface{})`.
+- **google/wire**: compile-time DI via code generation.
+- **Haxl** (Haskell) and **DataLoader** (JS): deduplicate and batch data
+  fetches per request.
+
+## Open questions
+
+- **Seed types are checked per run, not at startup.** A `DeclareSeed[T]` on the
+  registry would let `Validate` also catch missing providers.
+- **Reflection vs. per-type setters.** Filling inputs with `reflect.Value.Set`
+  requires exported field names. A per-type setter written by `Provide[R]`
+  (`*(*R)(ptr) = v.(R)` at the field's offset via `unsafe`) would allow
+  unexported fields and avoid reflection per call. It isn't done yet; benchmark
+  it first.
+- **Goroutine per node.** Cheap nodes could run inline on the goroutine of
+  whoever completed their last input.
+- **No batching.** Keys are types only, so DataLoader-style batching (by ID) is
+  out of scope.
+- **Lazy cycles.** These are rejected outright. A lazy edge that's provably
+  never forced inside the cycle would be safe, but isn't distinguishable
+  statically.
