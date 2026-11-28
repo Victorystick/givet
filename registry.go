@@ -72,6 +72,58 @@ func Provide[In, R any](reg *Registry, f func(context.Context, In) (R, error)) {
 	reg.providers[t] = sp
 }
 
+// Replace registers f as the provider of R in place of R's existing
+// provider. It's meant for tests: replace a slow or external node with a
+// fake, typically on a Clone of the application's registry.
+//
+//	reg := app.Registry().Clone()
+//	givet.Replace(reg, func(context.Context, struct{}) (Flags, error) {
+//		return Flags{"beta": true}, nil
+//	})
+//
+// f may have different inputs than the provider it replaces; Validate
+// checks the result as usual.
+//
+// Replace panics if R has no provider, so that a test whose override no
+// longer matches anything (say, after R was renamed) fails rather than
+// silently testing the real provider. It also panics if R is a declared
+// seed, which a run supplies with Seed instead, or if the registry has been
+// frozen by Validate or Run.
+func Replace[In, R any](reg *Registry, f func(context.Context, In) (R, error)) {
+	t := reflect.TypeFor[R]()
+	sp := buildSpec(f)
+	sp.name = t.String()
+
+	reg.mu.Lock()
+	defer reg.mu.Unlock()
+	if reg.frozen {
+		panic(fmt.Sprintf("givet: Replace[%v] after the registry was frozen; Clone it first", t))
+	}
+	if reg.seeds[t] {
+		panic(fmt.Sprintf("givet: Replace[%v] for a declared seed; supply it with Seed", t))
+	}
+	if reg.providers[t] == nil {
+		panic(fmt.Sprintf("givet: Replace[%v] with no provider to replace", t))
+	}
+	reg.providers[t] = sp
+}
+
+// Clone returns a copy of reg that isn't frozen, even if reg is, so a test
+// can Provide, Replace or DeclareSeed on it without affecting reg or other
+// tests. The copy shares the provider functions with reg.
+func (reg *Registry) Clone() *Registry {
+	reg.mu.Lock()
+	defer reg.mu.Unlock()
+	c := NewRegistry()
+	for t, sp := range reg.providers {
+		c.providers[t] = sp
+	}
+	for t := range reg.seeds {
+		c.seeds[t] = true
+	}
+	return c
+}
+
 // DeclareSeed declares that T is supplied per run with Seed rather than by
 // a provider, such as a session or request headers. Validate then accepts
 // providers that depend on T. A run needs a Seed for T only if one of its

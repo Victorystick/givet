@@ -94,3 +94,23 @@ func Example_httpHandler() {
 	// Output:
 	// {"User":{"ID":"u1","Name":"Ada (s42)"},"Perms":["u1:read"],"Greeting":"Hi Ada (s42)! Wrote the first program."}
 }
+
+// In a test, clone the application's registry and replace the nodes that
+// call out to other services with fakes.
+func Example_replaceInTests() {
+	reg := newRegistry().Clone() // newRegistry has already validated it
+	givet.Replace(reg, func(ctx context.Context, in struct{ S SessionID }) (User, error) {
+		return User{ID: "test", Name: "Test User"}, nil
+	})
+	givet.Replace(reg, func(ctx context.Context, _ struct{}) (profileResp, error) {
+		return profileResp{Bio: "A fake bio."}, nil
+	})
+
+	var g Greeting
+	if err := givet.Run(context.Background(), reg, givet.Seed(SessionID("s1")), givet.Into(&g)); err != nil {
+		panic(err)
+	}
+	fmt.Println(g)
+	// Output:
+	// Hi Test User! A fake bio.
+}

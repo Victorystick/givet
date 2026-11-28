@@ -96,6 +96,11 @@ See `example_test.go` for a complete HTTP handler, and
   edges, since forcing a lazy input inside a cycle would deadlock. Each `Run`
   first checks that the seeds it needs were supplied, for conflicting seeds,
   and for overlapping output targets, before starting anything.
+- **Testing.** A provider is a plain function, so most tests just call
+  it. To test a whole run with some nodes faked, `Clone` the application's
+  registry, which works even after it's been validated, and `Replace` those
+  nodes' providers. `Replace` panics if there's nothing to replace, so a
+  test can't silently stop overriding a node after a rename.
 - **Instruments.** `Instrumented` adds tracing, metrics or profiling labels
   to every node of a run. See [Observability](#observability).
 - **Context.** Nodes receive the run's context, not the context of whoever
