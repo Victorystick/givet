@@ -10,13 +10,25 @@ permissions:
 
 jobs:
   build:
+    name: build (Go ${{ matrix.name }})
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          # The minimum version users need, from go.mod's go line.
+          - name: minimum
+            version-file: go.mod
+          # The latest Go release.
+          - name: stable
+            version: stable
     steps:
       - uses: actions/checkout@v4
 
       - uses: actions/setup-go@v5
         with:
-          go-version-file: go.mod
+          go-version: ${{ matrix.version }}
+          go-version-file: ${{ matrix.version-file }}
 
       - name: Check formatting
         run: |
