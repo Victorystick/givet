@@ -102,48 +102,85 @@ See `example_test.go` for a complete HTTP handler, and
   waits for any node still running, so nothing outlives `Run` as long as nodes
   respect `ctx`. Output targets must not be read until `Run` returns.
 
-## Timeouts and deadlines
+## Deadlines and timeouts
 
 givet has no timeout options of its own. Every node receives a
 `context.Context`, and the standard library already covers this.
+`context.WithTimeout(ctx, d)` is just `WithDeadline(ctx, time.Now().Add(d))`,
+and a child context can only shorten its parent's deadline, never extend it.
+The question is what a limit is measured from.
 
-- **Whole request:** give `Run` a context with a deadline, such as
-  `r.Context()` from an HTTP server with timeouts configured, or one from
-  `context.WithTimeout`. Every node gets it, and `Run` returns once the
-  outputs have failed with `context.DeadlineExceeded`.
-- **One node:** wrap the provider's own work in `context.WithTimeout`. A
-  small generic helper does it once for every provider:
+**Prefer one deadline per request.** Your latency target is for the whole
+request, so set its deadline once, where the request comes in, on the
+context passed to `Run`. Every node gets it, and HTTP and gRPC clients pass
+it on to the services they call. Per-node timeouts add up along a chain: if
+A → B → C each have 100 ms, the chain can take 300 ms. One deadline gives the
+chain 100 ms in total.
 
-  ```go
-  func withTimeout[In, R any](d time.Duration, f func(context.Context, In) (R, error)) func(context.Context, In) (R, error) {
-      return func(ctx context.Context, in In) (R, error) {
-          ctx, cancel := context.WithTimeout(ctx, d)
-          defer cancel()
-          return f(ctx, in)
-      }
-  }
+**Leave time to answer.** If `Run`'s deadline is the server's hard deadline,
+every node fails at the same moment, and there's no time left to send a
+partial response. Set it a little earlier, so that the nodes that missed it
+fail, their dependents fall back, and the response still goes out:
 
-  givet.Provide(reg, withTimeout(50*time.Millisecond, fetchRecommendations))
-  ```
+```go
+ctx, cancel := context.WithTimeout(r.Context(), 250*time.Millisecond) // the server allows 300
+defer cancel()
+err := givet.Run(ctx, reg, ...)
+```
 
-- **Degrade instead of failing:** have dependents take a slow, optional node
-  as `Try[T]` (or `Lazy[T]`), and handle the error. `errors.Is(err,
-  context.DeadlineExceeded)` works through givet's `*DepError` wrapping.
+**Give up on optional work earlier, by a deadline relative to the start.**
+To say "recommendations must be ready 150 ms into the request, or the page
+goes without them", seed the request's start time and derive the node's
+deadline from it:
+
+```go
+type RequestStart time.Time
+givet.DeclareSeed[RequestStart](reg)
+
+givet.Provide(reg, func(ctx context.Context, in struct {
+    Start RequestStart
+    User  User
+}) (Recommendations, error) {
+    ctx, cancel := context.WithDeadline(ctx, time.Time(in.Start).Add(150*time.Millisecond))
+    defer cancel()
+    return fetchRecommendations(ctx, in.User)
+})
+
+// Per request:
+givet.Run(ctx, reg, givet.Seed(RequestStart(time.Now())), ...)
+```
+
+A plain `context.WithTimeout` inside the node would say something else: its
+clock starts when the node is called, which is only after its inputs have
+finished, and that can be late in the request. The deadline above holds no
+matter when the node starts.
+
+**Degrade instead of failing.** Have dependents take an optional node as
+`Try[T]` (or `Lazy[T]`), and handle its error. `errors.Is(err,
+context.DeadlineExceeded)` works through givet's `*DepError` wrapping.
+
+**Timeouts still have their place:**
+
+- **Nodes without inputs.** They start when `Run` does, so a timeout and a
+  deadline relative to the start are the same thing.
+- **Retries.** Each attempt gets its own timeout, within the request's
+  deadline, so one stuck attempt doesn't use up the whole budget.
+- **A dependency's own latency.** "This service answers in 20 ms at p99, so
+  give up after 80 ms and fall back" is about the dependency, not the
+  request.
 
 Things to keep in mind:
 
-- A node's timeout covers only its own work. Its clock starts when it's
-  called, after its inputs have finished. Time spent waiting on inputs is
-  bounded by those inputs' own timeouts and by the request's deadline.
-- A timed-out node fails for the rest of the run. Each node runs at most once
-  per run, so every dependent sees the same error.
+- A node that missed its deadline fails for the rest of the run. Each node
+  runs at most once per run, so every dependent sees the same error.
 - `Lazy.Get` takes no context. It waits until its node finishes or the run
-  ends, so to bound that wait, give the node itself a timeout.
-- A timeout only works if the provider respects `ctx`: it must pass it to
+  ends, so to bound that wait, give the node itself a deadline.
+- None of this works unless the provider respects `ctx`: it must pass it to
   its I/O calls and return when it's done.
 
-`Example_timeouts` in [`example_timeout_test.go`](example_timeout_test.go)
-shows all of these together.
+`Example_deadlines` in [`example_deadline_test.go`](example_deadline_test.go)
+shows a request deadline, a deadline relative to the start, and a `Try`
+fallback together.
 
 ## Performance
 
