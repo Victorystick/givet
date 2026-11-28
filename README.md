@@ -13,6 +13,9 @@ own goroutine, and starts as soon as its inputs are ready.
 ```go
 reg := givet.NewRegistry()
 
+// Supplied by every request with givet.Seed.
+givet.DeclareSeed[SessionID](reg)
+
 givet.Provide(reg, func(ctx context.Context, in struct{ S SessionID }) (User, error) {
     return loadUser(ctx, in.S)
 })
@@ -71,11 +74,16 @@ See `example_test.go` for a complete HTTP handler.
   work through chains. `Run` returns `errors.Join` of a `*OutputError` per
   failed output; outputs that succeeded keep their values. Panics are recovered
   into `*PanicError`.
-- **Validation.** `Validate` freezes the registry and rejects cycles, counting
-  lazy edges, since forcing a lazy input inside a cycle would deadlock. Each
-  `Run` first checks for missing providers (because a type may be seeded
-  instead), for conflicting seeds, and for overlapping output targets, before
-  starting anything.
+- **Seeds.** `DeclareSeed[T]` marks T as a value every request supplies with
+  `Seed` (a session, headers) instead of a provider. A run needs a seed only
+  if one of its outputs depends on it, so a test can run part of the graph
+  without supplying every declared seed. Any type can also be seeded ad hoc
+  for the `Out` nodes of a single run.
+- **Validation.** `Validate` freezes the registry, checks that every provider
+  input has a provider or a declared seed, and rejects cycles, counting lazy
+  edges, since forcing a lazy input inside a cycle would deadlock. Each `Run`
+  first checks that the seeds it needs were supplied, for conflicting seeds,
+  and for overlapping output targets, before starting anything.
 - **Context.** Nodes receive the run's context, not the context of whoever
   first needed them. After the outputs finish, `Run` cancels that context and
   waits for any node still running, so nothing outlives `Run` as long as nodes
@@ -101,8 +109,6 @@ next to real I/O.
 
 ## Open questions
 
-- **Seed types are checked per run, not at startup.** A `DeclareSeed[T]` on the
-  registry would let `Validate` also catch missing providers.
 - **Reflection vs. per-type setters.** Filling inputs with `reflect.Value.Set`
   requires exported field names. A per-type setter written by `Provide[R]`
   (`*(*R)(ptr) = v.(R)` at the field's offset via `unsafe`) would allow

@@ -25,6 +25,9 @@ type profileResp struct{ Bio string }
 func newRegistry() *givet.Registry {
 	reg := givet.NewRegistry()
 
+	// Every request seeds its session.
+	givet.DeclareSeed[SessionID](reg)
+
 	givet.Provide(reg, func(ctx context.Context, in struct{ S SessionID }) (User, error) {
 		time.Sleep(10 * time.Millisecond) // pretend DB lookup
 		return User{ID: "u1", Name: "Ada (" + string(in.S) + ")"}, nil

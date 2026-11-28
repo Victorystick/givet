@@ -18,6 +18,7 @@ package givet
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"reflect"
 	"sort"
@@ -30,6 +31,7 @@ import (
 type Registry struct {
 	mu        sync.Mutex
 	providers map[reflect.Type]*spec
+	seeds     map[reflect.Type]bool // declared with DeclareSeed
 	frozen    bool
 
 	validateOnce sync.Once
@@ -38,7 +40,7 @@ type Registry struct {
 
 // NewRegistry returns an empty registry.
 func NewRegistry() *Registry {
-	return &Registry{providers: map[reflect.Type]*spec{}}
+	return &Registry{providers: map[reflect.Type]*spec{}, seeds: map[reflect.Type]bool{}}
 }
 
 // Provide registers f as the provider of R. In must be a struct whose
@@ -46,9 +48,9 @@ func NewRegistry() *Registry {
 // use struct{} for a provider with no inputs. A field of type Lazy[T] is a
 // lazy dependency.
 //
-// Provide panics on programmer errors: a duplicate provider for R, an In
-// that is not a struct or has unexported fields, or registration after the
-// registry has been frozen by Validate or Run.
+// Provide panics on programmer errors: a duplicate provider for R, an R
+// declared as a seed, an In that is not a struct or has unexported fields,
+// or registration after the registry has been frozen by Validate or Run.
 func Provide[In, R any](reg *Registry, f func(context.Context, In) (R, error)) {
 	t := reflect.TypeFor[R]()
 	sp := buildSpec(f)
@@ -62,23 +64,78 @@ func Provide[In, R any](reg *Registry, f func(context.Context, In) (R, error)) {
 	if _, dup := reg.providers[t]; dup {
 		panic(fmt.Sprintf("givet: duplicate provider for %v", t))
 	}
+	if reg.seeds[t] {
+		panic(fmt.Sprintf("givet: Provide[%v] for a declared seed", t))
+	}
 	reg.providers[t] = sp
 }
 
-// Validate freezes the registry and checks it for dependency cycles,
-// counting lazy edges. It is called automatically by the first Run; calling
-// it at startup surfaces problems before the first request.
+// DeclareSeed declares that T is supplied per run with Seed rather than by
+// a provider, such as a session or request headers. Validate then accepts
+// providers that depend on T. A run needs a Seed for T only if one of its
+// outputs depends on T, so a test can run part of the graph without
+// supplying every declared seed.
 //
-// Missing providers are checked per Run instead, because a type may be
-// supplied by a Seed rather than a provider.
+// DeclareSeed panics if T is already declared or provided, or if the
+// registry has been frozen by Validate or Run.
+func DeclareSeed[T any](reg *Registry) {
+	t := reflect.TypeFor[T]()
+
+	reg.mu.Lock()
+	defer reg.mu.Unlock()
+	if reg.frozen {
+		panic(fmt.Sprintf("givet: DeclareSeed[%v] after the registry was frozen", t))
+	}
+	if reg.seeds[t] {
+		panic(fmt.Sprintf("givet: duplicate seed declaration for %v", t))
+	}
+	if reg.providers[t] != nil {
+		panic(fmt.Sprintf("givet: DeclareSeed[%v] for a provided type", t))
+	}
+	reg.seeds[t] = true
+}
+
+// Validate freezes the registry and checks that every dependency of every
+// provider, lazy or not, has a provider or is declared with DeclareSeed. It
+// also rejects dependency cycles, counting lazy edges. It is called
+// automatically by the first Run; calling it at startup surfaces problems
+// before the first request.
 func (reg *Registry) Validate() error {
 	reg.validateOnce.Do(func() {
 		reg.mu.Lock()
 		reg.frozen = true
 		reg.mu.Unlock()
+		if err := reg.checkMissing(); err != nil {
+			reg.validateErr = err
+			return
+		}
 		reg.validateErr = reg.checkCycles()
 	})
 	return reg.validateErr
+}
+
+func (reg *Registry) checkMissing() error {
+	var errs []error
+	for _, t := range reg.sortedTypes() {
+		sp := reg.providers[t]
+		for _, d := range sp.deps {
+			if reg.providers[d.typ] == nil && !reg.seeds[d.typ] {
+				errs = append(errs, fmt.Errorf("%w for %v (needed by %s)", ErrNoProvider, d.typ, sp.name))
+			}
+		}
+	}
+	return errors.Join(errs...)
+}
+
+// sortedTypes returns the provided types in a stable order, so that
+// reported errors are deterministic.
+func (reg *Registry) sortedTypes() []reflect.Type {
+	types := make([]reflect.Type, 0, len(reg.providers))
+	for t := range reg.providers {
+		types = append(types, t)
+	}
+	sort.Slice(types, func(i, j int) bool { return types[i].String() < types[j].String() })
+	return types
 }
 
 func (reg *Registry) checkCycles() error {
@@ -96,7 +153,7 @@ func (reg *Registry) checkCycles() error {
 		stack = append(stack, t)
 		for _, d := range reg.providers[t].deps {
 			if reg.providers[d.typ] == nil {
-				continue // a seed, or missing; checked per run
+				continue // a declared seed
 			}
 			switch state[d.typ] {
 			case visiting:
@@ -112,13 +169,7 @@ func (reg *Registry) checkCycles() error {
 		return nil
 	}
 
-	// Visit in a stable order so the reported cycle is deterministic.
-	types := make([]reflect.Type, 0, len(reg.providers))
-	for t := range reg.providers {
-		types = append(types, t)
-	}
-	sort.Slice(types, func(i, j int) bool { return types[i].String() < types[j].String() })
-	for _, t := range types {
+	for _, t := range reg.sortedTypes() {
 		if state[t] == unvisited {
 			if err := visit(t); err != nil {
 				return err

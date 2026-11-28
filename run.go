@@ -36,8 +36,10 @@ type optFunc func(*config)
 func (f optFunc) apply(c *config) { f(c) }
 
 // Seed supplies a per-request value of type T (a session, headers, ...),
-// available to nodes like any provided type. Seeding a type that also has a
-// provider is an error. To seed an interface type, instantiate explicitly:
+// available to nodes like any provided type. Providers may only depend on
+// types declared with DeclareSeed, but any type can be seeded for the Out
+// nodes of a single run. Seeding a type that also has a provider is an
+// error. To seed an interface type, instantiate explicitly:
 // Seed[io.Reader](r).
 func Seed[T any](v T) RunOption {
 	return optFunc(func(c *config) {
@@ -111,9 +113,9 @@ type run struct {
 // returns.
 //
 // The returned error is errors.Join of an *OutputError per failed output;
-// outputs that succeeded keep their values. Configuration errors (cycles,
-// missing providers, conflicting seeds, overlapping targets) are returned
-// before anything runs.
+// outputs that succeeded keep their values. Configuration errors (those
+// from Validate, needed seeds that weren't supplied, conflicting seeds,
+// overlapping targets) are returned before anything runs.
 //
 // When the outputs are done, Run cancels the context passed to the nodes
 // and waits for any node still running, so no goroutines outlive it as long
@@ -242,7 +244,9 @@ func checkConfig(reg *Registry, c *config) error {
 	}
 
 	// Every type reachable from the outputs, through lazy edges too, needs
-	// a provider or a seed.
+	// a provider or a seed. Validate has checked the providers' own
+	// dependencies, so only declared seeds and the Out nodes' dependencies
+	// can be missing here.
 	visited := map[reflect.Type]bool{}
 	var visit func(sp *spec)
 	visit = func(sp *spec) {
@@ -255,11 +259,14 @@ func checkConfig(reg *Registry, c *config) error {
 				continue
 			}
 			p := reg.providers[d.typ]
-			if p == nil {
+			switch {
+			case p != nil:
+				visit(p)
+			case reg.seeds[d.typ]:
+				errs = append(errs, fmt.Errorf("%w: declared seed %v was not seeded (needed by %s)", ErrNoProvider, d.typ, sp.name))
+			default:
 				errs = append(errs, fmt.Errorf("%w for %v (needed by %s)", ErrNoProvider, d.typ, sp.name))
-				continue
 			}
-			visit(p)
 		}
 	}
 	for _, o := range c.outputs {

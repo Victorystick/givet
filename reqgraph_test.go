@@ -191,13 +191,125 @@ func TestCycles(t *testing.T) {
 }
 
 func TestMissingProvider(t *testing.T) {
-	reg := NewRegistry()
-	Provide(reg, func(ctx context.Context, in struct{ S Session }) (User, error) { return User{}, nil })
-	var u User
-	err := Run(context.Background(), reg, Into(&u))
-	if !errors.Is(err, ErrNoProvider) || !strings.Contains(err.Error(), "Session") {
-		t.Errorf("err = %v, want missing Session", err)
+	t.Run("caught by Validate", func(t *testing.T) {
+		reg := NewRegistry()
+		Provide(reg, func(ctx context.Context, in struct{ S Session }) (User, error) { return User{}, nil })
+		Provide(reg, func(ctx context.Context, in struct{ F Lazy[Flags] }) (Perms, error) { return nil, nil })
+		err := reg.Validate()
+		if !errors.Is(err, ErrNoProvider) {
+			t.Fatalf("err = %v, want ErrNoProvider", err)
+		}
+		for _, want := range []string{"Session (needed by givet.User)", "Flags (needed by givet.Perms)"} {
+			if !strings.Contains(err.Error(), want) {
+				t.Errorf("err = %v, want it to mention %q", err, want)
+			}
+		}
+	})
+	t.Run("undeclared type can't be seeded for a provider", func(t *testing.T) {
+		reg := NewRegistry()
+		Provide(reg, func(ctx context.Context, in struct{ S Session }) (User, error) { return User{}, nil })
+		var u User
+		if err := Run(context.Background(), reg, Seed(Session("1")), Into(&u)); !errors.Is(err, ErrNoProvider) {
+			t.Errorf("err = %v, want ErrNoProvider", err)
+		}
+	})
+	t.Run("Out node", func(t *testing.T) {
+		reg := NewRegistry()
+		var s string
+		err := Run(context.Background(), reg, Out(&s, func(ctx context.Context, in struct{ S Session }) (string, error) { return "", nil }))
+		if !errors.Is(err, ErrNoProvider) || !strings.Contains(err.Error(), "Session") {
+			t.Errorf("err = %v, want missing Session", err)
+		}
+	})
+}
+
+func TestDeclaredSeeds(t *testing.T) {
+	newReg := func() *Registry {
+		reg := NewRegistry()
+		DeclareSeed[Session](reg)
+		Provide(reg, func(ctx context.Context, in struct{ S Session }) (User, error) {
+			return User{Name: "user-" + string(in.S)}, nil
+		})
+		Provide(reg, func(ctx context.Context, _ none) (Flags, error) { return Flags{"beta": true}, nil })
+		return reg
 	}
+
+	if err := newReg().Validate(); err != nil {
+		t.Fatalf("Validate: %v", err)
+	}
+
+	t.Run("seeded", func(t *testing.T) {
+		var u User
+		mustRun(t, newReg(), Seed(Session("42")), Into(&u))
+		if u.Name != "user-42" {
+			t.Errorf("u = %v", u)
+		}
+	})
+	t.Run("needed but not seeded", func(t *testing.T) {
+		var u User
+		err := Run(context.Background(), newReg(), Into(&u))
+		if !errors.Is(err, ErrNoProvider) || !strings.Contains(err.Error(), "declared seed givet.Session was not seeded") {
+			t.Errorf("err = %v, want unseeded Session", err)
+		}
+	})
+	t.Run("needed lazily but not seeded", func(t *testing.T) {
+		var s string
+		err := Run(context.Background(), newReg(), Out(&s, func(ctx context.Context, in struct{ S Lazy[Session] }) (string, error) { return "", nil }))
+		if !errors.Is(err, ErrNoProvider) {
+			t.Errorf("err = %v, want unseeded Session", err)
+		}
+	})
+	t.Run("not needed", func(t *testing.T) {
+		// Running part of the graph doesn't require every declared seed.
+		var f Flags
+		mustRun(t, newReg(), Into(&f))
+		if !f["beta"] {
+			t.Errorf("f = %v", f)
+		}
+	})
+	t.Run("ad hoc seed for an Out node", func(t *testing.T) {
+		var s string
+		mustRun(t, newReg(), Seed(Perms{"x"}), Out(&s, func(ctx context.Context, in struct{ P Perms }) (string, error) {
+			return in.P[0], nil
+		}))
+		if s != "x" {
+			t.Errorf("s = %q", s)
+		}
+	})
+}
+
+func TestDeclareSeedPanics(t *testing.T) {
+	mustPanic := func(t *testing.T, f func()) {
+		t.Helper()
+		defer func() {
+			if recover() == nil {
+				t.Error("did not panic")
+			}
+		}()
+		f()
+	}
+	t.Run("twice", func(t *testing.T) {
+		reg := NewRegistry()
+		DeclareSeed[Session](reg)
+		mustPanic(t, func() { DeclareSeed[Session](reg) })
+	})
+	t.Run("provided", func(t *testing.T) {
+		reg := NewRegistry()
+		Provide(reg, func(ctx context.Context, _ none) (Session, error) { return "", nil })
+		mustPanic(t, func() { DeclareSeed[Session](reg) })
+	})
+	t.Run("then provided", func(t *testing.T) {
+		reg := NewRegistry()
+		DeclareSeed[Session](reg)
+		mustPanic(t, func() { Provide(reg, func(ctx context.Context, _ none) (Session, error) { return "", nil }) })
+	})
+	t.Run("after freeze", func(t *testing.T) {
+		reg := NewRegistry()
+		if err := reg.Validate(); err != nil {
+			t.Fatal(err)
+		}
+		mustPanic(t, func() { DeclareSeed[Session](reg) })
+	})
 }
 
 func TestDuplicateProviderPanics(t *testing.T) {
@@ -222,6 +334,7 @@ func TestUnexportedFieldPanics(t *testing.T) {
 
 func TestSeeds(t *testing.T) {
 	reg := NewRegistry()
+	DeclareSeed[Session](reg)
 	Provide(reg, func(ctx context.Context, in struct{ S Session }) (User, error) {
 		return User{Name: "user-" + string(in.S)}, nil
 	})
