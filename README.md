@@ -1,5 +1,8 @@
 # givet
 
+[![Go Reference](https://pkg.go.dev/badge/github.com/victorystick/givet.svg)](https://pkg.go.dev/github.com/victorystick/givet)
+[![Go Report Card](https://goreportcard.com/badge/github.com/victorystick/givet)](https://goreportcard.com/report/github.com/victorystick/givet)
+
 *Givet* is Swedish for "given" or "of course": your dependencies are simply given.
 
 An exploration of a per-request, typed dependency-injection graph for Go.
@@ -99,6 +102,49 @@ See `example_test.go` for a complete HTTP handler, and
   waits for any node still running, so nothing outlives `Run` as long as nodes
   respect `ctx`. Output targets must not be read until `Run` returns.
 
+## Timeouts and deadlines
+
+givet has no timeout options of its own. Every node receives a
+`context.Context`, and the standard library already covers this.
+
+- **Whole request:** give `Run` a context with a deadline, such as
+  `r.Context()` from an HTTP server with timeouts configured, or one from
+  `context.WithTimeout`. Every node gets it, and `Run` returns once the
+  outputs have failed with `context.DeadlineExceeded`.
+- **One node:** wrap the provider's own work in `context.WithTimeout`. A
+  small generic helper does it once for every provider:
+
+  ```go
+  func withTimeout[In, R any](d time.Duration, f func(context.Context, In) (R, error)) func(context.Context, In) (R, error) {
+      return func(ctx context.Context, in In) (R, error) {
+          ctx, cancel := context.WithTimeout(ctx, d)
+          defer cancel()
+          return f(ctx, in)
+      }
+  }
+
+  givet.Provide(reg, withTimeout(50*time.Millisecond, fetchRecommendations))
+  ```
+
+- **Degrade instead of failing:** have dependents take a slow, optional node
+  as `Try[T]` (or `Lazy[T]`), and handle the error. `errors.Is(err,
+  context.DeadlineExceeded)` works through givet's `*DepError` wrapping.
+
+Things to keep in mind:
+
+- A node's timeout covers only its own work. Its clock starts when it's
+  called, after its inputs have finished. Time spent waiting on inputs is
+  bounded by those inputs' own timeouts and by the request's deadline.
+- A timed-out node fails for the rest of the run. Each node runs at most once
+  per run, so every dependent sees the same error.
+- `Lazy.Get` takes no context. It waits until its node finishes or the run
+  ends, so to bound that wait, give the node itself a timeout.
+- A timeout only works if the provider respects `ctx`: it must pass it to
+  its I/O calls and return when it's done.
+
+`Example_timeouts` in [`example_timeout_test.go`](example_timeout_test.go)
+shows all of these together.
+
 ## Performance
 
 `BenchmarkRun` (about 20 trivial nodes, 10 outputs) takes about 24 µs and 155
@@ -131,3 +177,7 @@ next to real I/O.
 - **Lazy cycles.** These are rejected outright. A lazy edge that's provably
   never forced inside the cycle would be safe, but isn't distinguishable
   statically.
+
+## License
+
+[MIT](LICENSE)
