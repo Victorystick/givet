@@ -8,14 +8,16 @@ import (
 	"runtime/debug"
 	"sort"
 	"sync"
+	"time"
 )
 
 // RunOption configures a Run: seeds and outputs.
 type RunOption interface{ apply(*config) }
 
 type config struct {
-	seeds   []seed
-	outputs []output
+	seeds       []seed
+	outputs     []output
+	instruments []Instrument
 }
 
 type seed struct {
@@ -51,8 +53,10 @@ func Seed[T any](v T) RunOption {
 func Into[T any](dst *T) RunOption {
 	t := reflect.TypeFor[T]()
 	sp := &spec{
-		name: "Into[" + t.String() + "]",
-		deps: []dep{{typ: t}},
+		name:     "Into[" + t.String() + "]",
+		typ:      t,
+		plumbing: true,
+		deps:     []dep{{typ: t}},
 		call: func(_ context.Context, _ *run, args []*entry) (any, error) {
 			return args[0].val, nil
 		},
@@ -66,6 +70,7 @@ func Into[T any](dst *T) RunOption {
 func Out[In, R any](dst *R, f func(context.Context, In) (R, error)) RunOption {
 	sp := buildSpec(f)
 	sp.name = fmt.Sprintf("Out[%v]", reflect.TypeFor[R]())
+	sp.output = true
 	return newOutput(dst, sp)
 }
 
@@ -102,6 +107,7 @@ type entry struct {
 type run struct {
 	reg *Registry
 	ctx context.Context
+	ins []Instrument
 
 	mu      sync.Mutex
 	entries map[reflect.Type]*entry
@@ -135,7 +141,7 @@ func Run(ctx context.Context, reg *Registry, opts ...RunOption) error {
 
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	r := &run{reg: reg, ctx: ctx, entries: map[reflect.Type]*entry{}}
+	r := &run{reg: reg, ctx: ctx, ins: c.instruments, entries: map[reflect.Type]*entry{}}
 	for _, s := range c.seeds {
 		e := &entry{done: make(chan struct{}), val: s.val}
 		close(e.done)
@@ -149,7 +155,7 @@ func Run(ctx context.Context, reg *Registry, opts ...RunOption) error {
 		outs.Add(1)
 		go func() {
 			defer outs.Done()
-			v, err := r.exec(o.spec, args)
+			v, err := r.exec(o.spec, args, false)
 			if err != nil {
 				errs[i] = &OutputError{Target: o.target, Err: err}
 				return
@@ -172,7 +178,8 @@ func Run(ctx context.Context, reg *Registry, opts ...RunOption) error {
 // start returns the entry for t, starting its provider (and, first, its
 // non-lazy dependencies) if this is the first request for t in the run.
 // Once the run is closed, a new request fails with the context's error.
-func (r *run) start(t reflect.Type) *entry {
+// lazy reports whether the request comes from Lazy.Get.
+func (r *run) start(t reflect.Type, lazy bool) *entry {
 	r.mu.Lock()
 	if e, ok := r.entries[t]; ok {
 		r.mu.Unlock()
@@ -200,7 +207,7 @@ func (r *run) start(t reflect.Type) *entry {
 	go func() {
 		defer r.nodes.Done()
 		defer close(e.done)
-		e.val, e.err = r.exec(sp, args)
+		e.val, e.err = r.exec(sp, args, lazy)
 	}()
 	return e
 }
@@ -211,7 +218,7 @@ func (r *run) startDeps(sp *spec) []*entry {
 	args := make([]*entry, len(sp.deps))
 	for i, d := range sp.deps {
 		if d.kind != lazyDep {
-			args[i] = r.start(d.typ)
+			args[i] = r.start(d.typ, false)
 		}
 	}
 	return args
@@ -219,8 +226,46 @@ func (r *run) startDeps(sp *spec) []*entry {
 
 // exec waits for sp's non-lazy dependencies, then calls it. If a plain
 // dependency failed, sp is not called and fails with a *DepError; a failed
-// Try dependency is passed to sp instead.
-func (r *run) exec(sp *spec, args []*entry) (v any, err error) {
+// Try dependency is passed to sp instead. lazy reports whether sp was
+// started by Lazy.Get, for instruments.
+func (r *run) exec(sp *spec, args []*entry, lazy bool) (any, error) {
+	if len(r.ins) == 0 || sp.plumbing {
+		if err := r.wait(sp, args); err != nil {
+			return nil, err
+		}
+		return r.call(r.ctx, sp, args)
+	}
+
+	started := time.Now()
+	waitErr := r.wait(sp, args)
+	called := time.Now()
+
+	n := Node{Name: sp.name, Type: sp.typ, Output: sp.output, Lazy: lazy}
+	ctx := r.ctx
+	ends := make([]func(Result), len(r.ins))
+	for i, in := range r.ins {
+		ctx, ends[i] = in.StartNode(ctx, n)
+	}
+
+	res := Result{Waited: called.Sub(started)}
+	var v any
+	if waitErr != nil {
+		res.Err, res.Skipped = waitErr, true
+	} else {
+		v, res.Err = r.call(ctx, sp, args)
+		res.Ran = time.Since(called)
+	}
+	for i := len(ends) - 1; i >= 0; i-- {
+		if ends[i] != nil {
+			ends[i](res)
+		}
+	}
+	return v, res.Err
+}
+
+// wait blocks until sp's non-lazy dependencies have finished, and returns
+// a *DepError for the first plain one that failed.
+func (r *run) wait(sp *spec, args []*entry) error {
 	for i, d := range sp.deps {
 		if d.kind == lazyDep {
 			continue
@@ -229,18 +274,23 @@ func (r *run) exec(sp *spec, args []*entry) (v any, err error) {
 		select {
 		case <-a.done:
 		case <-r.ctx.Done():
-			return nil, r.ctx.Err()
+			return r.ctx.Err()
 		}
 		if a.err != nil && d.kind == plainDep {
-			return nil, &DepError{Type: d.typ, Err: a.err}
+			return &DepError{Type: d.typ, Err: a.err}
 		}
 	}
+	return nil
+}
+
+// call calls sp with ctx, recovering a panic into a *PanicError.
+func (r *run) call(ctx context.Context, sp *spec, args []*entry) (v any, err error) {
 	defer func() {
 		if p := recover(); p != nil {
 			v, err = nil, &PanicError{Value: p, Stack: debug.Stack()}
 		}
 	}()
-	return sp.call(r.ctx, r, args)
+	return sp.call(ctx, r, args)
 }
 
 // ---------- Configuration checks ----------

@@ -96,6 +96,8 @@ See `example_test.go` for a complete HTTP handler, and
   edges, since forcing a lazy input inside a cycle would deadlock. Each `Run`
   first checks that the seeds it needs were supplied, for conflicting seeds,
   and for overlapping output targets, before starting anything.
+- **Instruments.** `Instrumented` adds tracing, metrics or profiling labels
+  to every node of a run. See [Observability](#observability).
 - **Context.** Nodes receive the run's context, not the context of whoever
   first needed them. After the outputs finish, `Run` cancels that context and
   waits for any node still running, so nothing outlives `Run` as long as nodes
@@ -180,6 +182,52 @@ Things to keep in mind:
 `Example_deadlines` in [`example_deadline_test.go`](example_deadline_test.go)
 shows a request deadline, a deadline relative to the start, and a `Try`
 fallback together.
+
+## Observability
+
+An instrumented HTTP or database client already records a span per call,
+and those spans land under the request's span, since every node gets the
+run's context. What only givet knows is which node made each call, how
+long a node waited for its inputs, and which nodes never ran because an
+input failed. An **Instrument** reports that:
+
+```go
+type Instrument interface {
+    StartNode(ctx context.Context, n Node) (context.Context, func(Result))
+}
+
+err := givet.Run(ctx, reg,
+    givet.Instrumented(otelgivet.New(), givet.ProfileLabels()),
+    givet.Seed(params),
+    givet.Into(&resp),
+)
+```
+
+`StartNode` is called on the node's goroutine once its inputs are ready,
+and the context it returns is the one the provider gets. That's how a
+node's span, and so its client spans, end up nested under it. The function
+it returns gets the node's `Result`: its error, whether it was skipped, and
+how long it waited and ran. Every node gets exactly one of each, skipped
+nodes included. An Instrument can't change a node's result. Instruments
+are applied in order, each building on the context of the one before.
+`Into` outputs only copy a value, so they aren't instrumented.
+
+Two instruments come with givet:
+
+- **[`otelgivet`](otelgivet)**, a separate module so that givet itself has
+  no dependencies, records an OpenTelemetry span per node, as a child of
+  the span in `Run`'s context, and the histograms `givet.node.duration` and
+  `givet.node.wait.duration` with the node's name and outcome as
+  attributes. A skipped node gets a zero-length span with an error status.
+- **`givet.ProfileLabels()`** sets the pprof label `givet.node` while a
+  provider runs. Every node runs on the same few givet functions, so a CPU
+  profile can't otherwise tell them apart; with the label, `go tool pprof
+  -tagfocus givet.node=petclinic.Pet` can. Put it after a tracing
+  Instrument, so its context carries the span.
+
+Node names are Go type names, never request data, so they're safe to use as
+metric attributes. [`examples/petclinic`](examples/petclinic) wires both
+into an ogen server, whose server span becomes each run's parent.
 
 ## Performance
 

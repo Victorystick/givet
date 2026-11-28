@@ -24,4 +24,26 @@ parallel, then the owner once the pet is known. Insurance is a
 `insurance` field. See `server_test.go`, which calls the API
 through the generated client.
 
+**Telemetry.** `NewServer` takes the OpenTelemetry providers to use, and
+passes them to both ogen and [`otelgivet`](../../otelgivet). ogen starts a
+server span per request, each node of the run gets a child span, and a
+backend call made with a node's context nests under the node's span:
+
+```
+GetPetProfile                  (ogen server span)
+├── petclinic.PetID
+├── petclinic.Pet
+│   └── backend.Pet
+├── petclinic.Appointments
+│   └── backend.Appointments
+├── petclinic.Insurance        error: insurer unavailable
+│   └── backend.Insurance
+├── petclinic.PetOwner
+│   └── backend.Owner
+└── api.GetPetProfileRes       ok: insurance is optional
+```
+
+`givet.ProfileLabels()` also labels each node in CPU profiles.
+`telemetry_test.go` checks this trace with an in-memory exporter.
+
 This module needs Go 1.26, because ogen v1.25 does.

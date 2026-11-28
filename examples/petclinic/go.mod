@@ -7,8 +7,10 @@ require (
 	github.com/go-faster/jx v1.2.0
 	github.com/ogen-go/ogen v1.25.0
 	github.com/victorystick/givet v0.0.0
+	github.com/victorystick/givet/otelgivet v0.0.0
 	go.opentelemetry.io/otel v1.47.0
 	go.opentelemetry.io/otel/metric v1.47.0
+	go.opentelemetry.io/otel/sdk v1.47.0
 	go.opentelemetry.io/otel/trace v1.47.0
 )
 
@@ -40,6 +42,9 @@ require (
 	gopkg.in/yaml.v2 v2.4.0 // indirect
 )
 
-replace github.com/victorystick/givet => ../..
+replace (
+	github.com/victorystick/givet => ../..
+	github.com/victorystick/givet/otelgivet => ../../otelgivet
+)
 
 tool github.com/ogen-go/ogen/cmd/ogen

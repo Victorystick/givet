@@ -210,8 +210,11 @@ type dep struct {
 }
 
 type spec struct {
-	name string
-	deps []dep
+	name     string
+	typ      reflect.Type // the type the node produces
+	output   bool         // an Out output
+	plumbing bool         // an Into output: no work of its own, not instrumented
+	deps     []dep
 	// call builds In from the resolved dependencies and invokes the user
 	// function. args[i] is the finished entry for deps[i], nil for lazy deps.
 	call func(ctx context.Context, r *run, args []*entry) (any, error)
@@ -264,7 +267,7 @@ func buildSpec[In, R any](f func(context.Context, In) (R, error)) *spec {
 		}
 		return out, nil
 	}
-	return &spec{deps: deps, call: call}
+	return &spec{typ: reflect.TypeFor[R](), deps: deps, call: call}
 }
 
 // valueOf converts a stored value to a reflect.Value assignable to t. A nil
