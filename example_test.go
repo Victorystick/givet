@@ -1,4 +1,4 @@
-package reqgraph_test
+package givet_test
 
 import (
 	"context"
@@ -9,7 +9,7 @@ import (
 	"net/http/httptest"
 	"time"
 
-	"github.com/Victorystick/reqgraph"
+	"github.com/Victorystick/givet"
 )
 
 type (
@@ -22,25 +22,25 @@ type (
 // profileResp is unexported: a private node only this package can depend on.
 type profileResp struct{ Bio string }
 
-func newRegistry() *reqgraph.Registry {
-	reg := reqgraph.NewRegistry()
+func newRegistry() *givet.Registry {
+	reg := givet.NewRegistry()
 
-	reqgraph.Provide(reg, func(ctx context.Context, in struct{ S SessionID }) (User, error) {
+	givet.Provide(reg, func(ctx context.Context, in struct{ S SessionID }) (User, error) {
 		time.Sleep(10 * time.Millisecond) // pretend DB lookup
 		return User{ID: "u1", Name: "Ada (" + string(in.S) + ")"}, nil
 	})
 
 	// No inputs: starts as soon as the request does, alongside User.
-	reqgraph.Provide(reg, func(ctx context.Context, _ struct{}) (profileResp, error) {
+	givet.Provide(reg, func(ctx context.Context, _ struct{}) (profileResp, error) {
 		time.Sleep(10 * time.Millisecond) // pretend HTTP call
 		return profileResp{Bio: "Wrote the first program."}, nil
 	})
 
-	reqgraph.Provide(reg, func(ctx context.Context, in struct{ U User }) (Perms, error) {
+	givet.Provide(reg, func(ctx context.Context, in struct{ U User }) (Perms, error) {
 		return Perms{in.U.ID + ":read"}, nil
 	})
 
-	reqgraph.Provide(reg, func(ctx context.Context, in struct {
+	givet.Provide(reg, func(ctx context.Context, in struct {
 		U User
 		P profileResp
 	}) (Greeting, error) {
@@ -62,11 +62,11 @@ func Example_httpHandler() {
 			Perms    Perms
 			Greeting Greeting
 		}
-		err := reqgraph.Run(r.Context(), reg,
-			reqgraph.Seed(SessionID(r.Header.Get("X-Session"))),
-			reqgraph.Into(&resp.User),
-			reqgraph.Into(&resp.Perms),
-			reqgraph.Into(&resp.Greeting),
+		err := givet.Run(r.Context(), reg,
+			givet.Seed(SessionID(r.Header.Get("X-Session"))),
+			givet.Into(&resp.User),
+			givet.Into(&resp.Perms),
+			givet.Into(&resp.Greeting),
 		)
 		if err != nil {
 			http.Error(w, err.Error(), http.StatusInternalServerError)

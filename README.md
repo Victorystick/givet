@@ -1,4 +1,6 @@
-# reqgraph
+# givet
+
+*Givet* is Swedish for "given" or "of course": your dependencies are simply given.
 
 An exploration of a per-request, typed dependency-injection graph for Go.
 
@@ -9,21 +11,21 @@ write the results). Each needed node is evaluated at most once per run, in its
 own goroutine, and starts as soon as its inputs are ready.
 
 ```go
-reg := reqgraph.NewRegistry()
+reg := givet.NewRegistry()
 
-reqgraph.Provide(reg, func(ctx context.Context, in struct{ S SessionID }) (User, error) {
+givet.Provide(reg, func(ctx context.Context, in struct{ S SessionID }) (User, error) {
     return loadUser(ctx, in.S)
 })
 
 // No inputs: starts immediately, in parallel with User.
-reqgraph.Provide(reg, func(ctx context.Context, _ struct{}) (profileResp, error) {
+givet.Provide(reg, func(ctx context.Context, _ struct{}) (profileResp, error) {
     return fetchProfile(ctx)
 })
 
-reqgraph.Provide(reg, func(ctx context.Context, in struct {
+givet.Provide(reg, func(ctx context.Context, in struct {
     U     User
     P     profileResp
-    Flags reqgraph.Lazy[Flags] // fetched only if Get is called
+    Flags givet.Lazy[Flags] // fetched only if Get is called
 }) (Greeting, error) {
     ...
 })
@@ -33,10 +35,10 @@ var resp struct {
     User     User
     Greeting Greeting
 }
-err := reqgraph.Run(r.Context(), reg,
-    reqgraph.Seed(SessionID(id)),
-    reqgraph.Into(&resp.User),
-    reqgraph.Into(&resp.Greeting),
+err := givet.Run(r.Context(), reg,
+    givet.Seed(SessionID(id)),
+    givet.Into(&resp.User),
+    givet.Into(&resp.Greeting),
 )
 ```
 

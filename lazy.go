@@ -1,4 +1,4 @@
-package reqgraph
+package givet
 
 import "reflect"
 

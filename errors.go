@@ -1,4 +1,4 @@
-package reqgraph
+package givet
 
 import (
 	"errors"
@@ -9,11 +9,11 @@ import (
 var (
 	// ErrNoProvider is wrapped by errors for a needed type that has neither
 	// a provider nor a seed.
-	ErrNoProvider = errors.New("reqgraph: no provider or seed")
+	ErrNoProvider = errors.New("givet: no provider or seed")
 	// ErrCycle is matched by *CycleError.
-	ErrCycle = errors.New("reqgraph: dependency cycle")
+	ErrCycle = errors.New("givet: dependency cycle")
 	// ErrNotBound is returned by Get on a Lazy that wasn't created by Run.
-	ErrNotBound = errors.New("reqgraph: Lazy used outside of Run")
+	ErrNotBound = errors.New("givet: Lazy used outside of Run")
 )
 
 // DepError reports that a dependency of type Type could not be produced.
@@ -44,7 +44,7 @@ type CycleError struct {
 	Path []reflect.Type
 }
 
-func (e *CycleError) Error() string   { return "reqgraph: dependency cycle: " + typeList(e.Path) }
+func (e *CycleError) Error() string   { return "givet: dependency cycle: " + typeList(e.Path) }
 func (e *CycleError) Is(t error) bool { return t == ErrCycle }
 
 // PanicError is a recovered panic from a provider or output function.

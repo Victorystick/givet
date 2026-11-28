@@ -1,4 +1,4 @@
-package reqgraph
+package givet
 
 import (
 	"context"
@@ -69,7 +69,7 @@ func Out[In, R any](dst *R, f func(context.Context, In) (R, error)) RunOption {
 
 func newOutput[T any](dst *T, sp *spec) RunOption {
 	if dst == nil {
-		panic("reqgraph: nil output target")
+		panic("givet: nil output target")
 	}
 	return optFunc(func(c *config) {
 		c.outputs = append(c.outputs, output{
@@ -234,9 +234,9 @@ func checkConfig(reg *Registry, c *config) error {
 	for _, s := range c.seeds {
 		switch {
 		case seeded[s.typ]:
-			errs = append(errs, fmt.Errorf("reqgraph: %v seeded twice", s.typ))
+			errs = append(errs, fmt.Errorf("givet: %v seeded twice", s.typ))
 		case reg.providers[s.typ] != nil:
-			errs = append(errs, fmt.Errorf("reqgraph: %v is both seeded and provided", s.typ))
+			errs = append(errs, fmt.Errorf("givet: %v is both seeded and provided", s.typ))
 		}
 		seeded[s.typ] = true
 	}
@@ -277,7 +277,7 @@ func checkConfig(reg *Registry, c *config) error {
 	for i := 1; i < len(outs); i++ {
 		prev, cur := outs[i-1], outs[i]
 		if cur.addr < prev.addr+prev.size {
-			errs = append(errs, fmt.Errorf("reqgraph: output targets %T and %T overlap", prev.target, cur.target))
+			errs = append(errs, fmt.Errorf("givet: output targets %T and %T overlap", prev.target, cur.target))
 		}
 	}
 	return errors.Join(errs...)

@@ -1,4 +1,4 @@
-// Package reqgraph evaluates a graph of typed nodes once per request.
+// Package givet evaluates a graph of typed nodes once per request.
 //
 // Each node is identified only by its Go type. A node is registered with
 // Provide, and declares its inputs as the fields of a struct:
@@ -6,15 +6,15 @@
 //	type permsIn struct {
 //		User    User
 //		Session Session
-//		Flags   reqgraph.Lazy[Flags] // fetched only if Get is called
+//		Flags   givet.Lazy[Flags] // fetched only if Get is called
 //	}
 //
-//	reqgraph.Provide(reg, func(ctx context.Context, in permsIn) (Perms, error) { ... })
+//	givet.Provide(reg, func(ctx context.Context, in permsIn) (Perms, error) { ... })
 //
 // Run evaluates the nodes needed by a set of outputs, each at most once and
 // each in its own goroutine, starting every node as soon as its inputs are
 // ready. Nodes with no inputs (In = struct{}) start immediately.
-package reqgraph
+package givet
 
 import (
 	"context"
@@ -57,10 +57,10 @@ func Provide[In, R any](reg *Registry, f func(context.Context, In) (R, error)) {
 	reg.mu.Lock()
 	defer reg.mu.Unlock()
 	if reg.frozen {
-		panic(fmt.Sprintf("reqgraph: Provide[%v] after the registry was frozen", t))
+		panic(fmt.Sprintf("givet: Provide[%v] after the registry was frozen", t))
 	}
 	if _, dup := reg.providers[t]; dup {
-		panic(fmt.Sprintf("reqgraph: duplicate provider for %v", t))
+		panic(fmt.Sprintf("givet: duplicate provider for %v", t))
 	}
 	reg.providers[t] = sp
 }
@@ -158,14 +158,14 @@ type spec struct {
 func buildSpec[In, R any](f func(context.Context, In) (R, error)) *spec {
 	inT := reflect.TypeFor[In]()
 	if inT.Kind() != reflect.Struct {
-		panic(fmt.Sprintf("reqgraph: input type %v must be a struct (use struct{} for no inputs)", inT))
+		panic(fmt.Sprintf("givet: input type %v must be a struct (use struct{} for no inputs)", inT))
 	}
 
 	deps := make([]dep, 0, inT.NumField())
 	for i := 0; i < inT.NumField(); i++ {
 		sf := inT.Field(i)
 		if !sf.IsExported() {
-			panic(fmt.Sprintf("reqgraph: field %v.%s must be exported (its type may be unexported)", inT, sf.Name))
+			panic(fmt.Sprintf("givet: field %v.%s must be exported (its type may be unexported)", inT, sf.Name))
 		}
 		d := dep{typ: sf.Type, field: i}
 		if sf.Type.Implements(lazyIface) {

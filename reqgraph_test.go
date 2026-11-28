@@ -1,4 +1,4 @@
-package reqgraph
+package givet
 
 import (
 	"context"
@@ -175,7 +175,7 @@ func TestCycles(t *testing.T) {
 		if !errors.Is(err, ErrCycle) {
 			t.Fatalf("err = %v, want ErrCycle", err)
 		}
-		if !strings.Contains(err.Error(), "cycA -> reqgraph.cycB -> reqgraph.cycA") {
+		if !strings.Contains(err.Error(), "cycA -> givet.cycB -> givet.cycA") {
 			t.Errorf("cycle path not reported: %v", err)
 		}
 	})
