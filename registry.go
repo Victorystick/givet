@@ -1,0 +1,214 @@
+// Package reqgraph evaluates a graph of typed nodes once per request.
+//
+// Each node is identified only by its Go type. A node is registered with
+// Provide, and declares its inputs as the fields of a struct:
+//
+//	type permsIn struct {
+//		User    User
+//		Session Session
+//		Flags   reqgraph.Lazy[Flags] // fetched only if Get is called
+//	}
+//
+//	reqgraph.Provide(reg, func(ctx context.Context, in permsIn) (Perms, error) { ... })
+//
+// Run evaluates the nodes needed by a set of outputs, each at most once and
+// each in its own goroutine, starting every node as soon as its inputs are
+// ready. Nodes with no inputs (In = struct{}) start immediately.
+package reqgraph
+
+import (
+	"context"
+	"fmt"
+	"reflect"
+	"sort"
+	"strings"
+	"sync"
+)
+
+// Registry holds the providers. Build it once at startup; it becomes
+// immutable after the first call to Validate or Run.
+type Registry struct {
+	mu        sync.Mutex
+	providers map[reflect.Type]*spec
+	frozen    bool
+
+	validateOnce sync.Once
+	validateErr  error
+}
+
+// NewRegistry returns an empty registry.
+func NewRegistry() *Registry {
+	return &Registry{providers: map[reflect.Type]*spec{}}
+}
+
+// Provide registers f as the provider of R. In must be a struct whose
+// exported fields are the provider's dependencies, keyed by field type;
+// use struct{} for a provider with no inputs. A field of type Lazy[T] is a
+// lazy dependency.
+//
+// Provide panics on programmer errors: a duplicate provider for R, an In
+// that is not a struct or has unexported fields, or registration after the
+// registry has been frozen by Validate or Run.
+func Provide[In, R any](reg *Registry, f func(context.Context, In) (R, error)) {
+	t := reflect.TypeFor[R]()
+	sp := buildSpec(f)
+	sp.name = t.String()
+
+	reg.mu.Lock()
+	defer reg.mu.Unlock()
+	if reg.frozen {
+		panic(fmt.Sprintf("reqgraph: Provide[%v] after the registry was frozen", t))
+	}
+	if _, dup := reg.providers[t]; dup {
+		panic(fmt.Sprintf("reqgraph: duplicate provider for %v", t))
+	}
+	reg.providers[t] = sp
+}
+
+// Validate freezes the registry and checks it for dependency cycles,
+// counting lazy edges. It is called automatically by the first Run; calling
+// it at startup surfaces problems before the first request.
+//
+// Missing providers are checked per Run instead, because a type may be
+// supplied by a Seed rather than a provider.
+func (reg *Registry) Validate() error {
+	reg.validateOnce.Do(func() {
+		reg.mu.Lock()
+		reg.frozen = true
+		reg.mu.Unlock()
+		reg.validateErr = reg.checkCycles()
+	})
+	return reg.validateErr
+}
+
+func (reg *Registry) checkCycles() error {
+	const (
+		unvisited = iota
+		visiting
+		done
+	)
+	state := map[reflect.Type]int{}
+	var stack []reflect.Type
+
+	var visit func(t reflect.Type) error
+	visit = func(t reflect.Type) error {
+		state[t] = visiting
+		stack = append(stack, t)
+		for _, d := range reg.providers[t].deps {
+			if reg.providers[d.typ] == nil {
+				continue // a seed, or missing; checked per run
+			}
+			switch state[d.typ] {
+			case visiting:
+				return &CycleError{Path: cyclePath(stack, d.typ)}
+			case unvisited:
+				if err := visit(d.typ); err != nil {
+					return err
+				}
+			}
+		}
+		stack = stack[:len(stack)-1]
+		state[t] = done
+		return nil
+	}
+
+	// Visit in a stable order so the reported cycle is deterministic.
+	types := make([]reflect.Type, 0, len(reg.providers))
+	for t := range reg.providers {
+		types = append(types, t)
+	}
+	sort.Slice(types, func(i, j int) bool { return types[i].String() < types[j].String() })
+	for _, t := range types {
+		if state[t] == unvisited {
+			if err := visit(t); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
+}
+
+func cyclePath(stack []reflect.Type, back reflect.Type) []reflect.Type {
+	for i, t := range stack {
+		if t == back {
+			path := append([]reflect.Type{}, stack[i:]...)
+			return append(path, back)
+		}
+	}
+	return []reflect.Type{back}
+}
+
+// ---------- Specs: a callable node with typed dependencies ----------
+
+type dep struct {
+	typ   reflect.Type // the dependency's key
+	field int          // index of the field in In
+	lazy  bool
+	bind  func(*run) reflect.Value // lazy only: builds a bound Lazy[T]
+}
+
+type spec struct {
+	name string
+	deps []dep
+	// call builds In from the resolved dependencies and invokes the user
+	// function. args[i] is the resolved entry for deps[i], nil for lazy deps.
+	call func(ctx context.Context, r *run, args []*entry) (any, error)
+}
+
+func buildSpec[In, R any](f func(context.Context, In) (R, error)) *spec {
+	inT := reflect.TypeFor[In]()
+	if inT.Kind() != reflect.Struct {
+		panic(fmt.Sprintf("reqgraph: input type %v must be a struct (use struct{} for no inputs)", inT))
+	}
+
+	deps := make([]dep, 0, inT.NumField())
+	for i := 0; i < inT.NumField(); i++ {
+		sf := inT.Field(i)
+		if !sf.IsExported() {
+			panic(fmt.Sprintf("reqgraph: field %v.%s must be exported (its type may be unexported)", inT, sf.Name))
+		}
+		d := dep{typ: sf.Type, field: i}
+		if sf.Type.Implements(lazyIface) {
+			proto := reflect.Zero(sf.Type).Interface().(lazyField)
+			d.typ = proto.lazyElem()
+			d.lazy = true
+			d.bind = proto.bind
+		}
+		deps = append(deps, d)
+	}
+
+	call := func(ctx context.Context, r *run, args []*entry) (any, error) {
+		var in In
+		v := reflect.ValueOf(&in).Elem()
+		for i, d := range deps {
+			if d.lazy {
+				v.Field(d.field).Set(d.bind(r))
+			} else {
+				v.Field(d.field).Set(valueOf(args[i].val, d.typ))
+			}
+		}
+		out, err := f(ctx, in)
+		if err != nil {
+			return nil, err
+		}
+		return out, nil
+	}
+	return &spec{deps: deps, call: call}
+}
+
+// valueOf converts a stored value to a reflect.Value assignable to t. A nil
+// any (a nil interface value) becomes t's zero value.
+func valueOf(v any, t reflect.Type) reflect.Value {
+	if v == nil {
+		return reflect.Zero(t)
+	}
+	return reflect.ValueOf(v)
+}
+
+func typeList(ts []reflect.Type) string {
+	s := make([]string, len(ts))
+	for i, t := range ts {
+		s[i] = t.String()
+	}
+	return strings.Join(s, " -> ")
+}

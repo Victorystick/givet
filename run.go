@@ -1,0 +1,284 @@
+package reqgraph
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"reflect"
+	"runtime/debug"
+	"sort"
+	"sync"
+)
+
+// RunOption configures a Run: seeds and outputs.
+type RunOption interface{ apply(*config) }
+
+type config struct {
+	seeds   []seed
+	outputs []output
+}
+
+type seed struct {
+	typ reflect.Type
+	val any
+}
+
+type output struct {
+	spec   *spec
+	target any     // the pointer passed in, for errors
+	addr   uintptr // target memory range, for overlap checks
+	size   uintptr
+	write  func(v any) // stores v into the target
+}
+
+type optFunc func(*config)
+
+func (f optFunc) apply(c *config) { f(c) }
+
+// Seed supplies a per-request value of type T (a session, headers, ...),
+// available to nodes like any provided type. Seeding a type that also has a
+// provider is an error. To seed an interface type, instantiate explicitly:
+// Seed[io.Reader](r).
+func Seed[T any](v T) RunOption {
+	return optFunc(func(c *config) {
+		c.seeds = append(c.seeds, seed{typ: reflect.TypeFor[T](), val: v})
+	})
+}
+
+// Into is an output that writes the value of type T into *dst.
+func Into[T any](dst *T) RunOption {
+	t := reflect.TypeFor[T]()
+	sp := &spec{
+		name: "Into[" + t.String() + "]",
+		deps: []dep{{typ: t}},
+		call: func(_ context.Context, _ *run, args []*entry) (any, error) {
+			return args[0].val, nil
+		},
+	}
+	return newOutput(dst, sp)
+}
+
+// Out is an output that computes a value from its inputs, exactly like a
+// provider, and writes it into *dst. Out nodes are not keyed and cannot be
+// depended on.
+func Out[In, R any](dst *R, f func(context.Context, In) (R, error)) RunOption {
+	sp := buildSpec(f)
+	sp.name = fmt.Sprintf("Out[%v]", reflect.TypeFor[R]())
+	return newOutput(dst, sp)
+}
+
+func newOutput[T any](dst *T, sp *spec) RunOption {
+	if dst == nil {
+		panic("reqgraph: nil output target")
+	}
+	return optFunc(func(c *config) {
+		c.outputs = append(c.outputs, output{
+			spec:   sp,
+			target: dst,
+			addr:   reflect.ValueOf(dst).Pointer(),
+			size:   reflect.TypeFor[T]().Size(),
+			write: func(v any) {
+				if v == nil {
+					var zero T
+					*dst = zero
+				} else {
+					*dst = v.(T)
+				}
+			},
+		})
+	})
+}
+
+// ---------- Per-run state ----------
+
+type entry struct {
+	done chan struct{} // closed once val and err are set
+	val  any
+	err  error
+}
+
+type run struct {
+	reg *Registry
+	ctx context.Context
+
+	mu      sync.Mutex
+	entries map[reflect.Type]*entry
+	nodes   sync.WaitGroup
+}
+
+// Run evaluates the outputs given in opts, with the given seeds, and returns
+// once all outputs have finished. Output targets must not be read before Run
+// returns.
+//
+// The returned error is errors.Join of an *OutputError per failed output;
+// outputs that succeeded keep their values. Configuration errors (cycles,
+// missing providers, conflicting seeds, overlapping targets) are returned
+// before anything runs.
+//
+// When the outputs are done, Run cancels the context passed to the nodes
+// and waits for any node still running, so no goroutines outlive it as long
+// as nodes respect their context.
+func Run(ctx context.Context, reg *Registry, opts ...RunOption) error {
+	if err := reg.Validate(); err != nil {
+		return err
+	}
+	var c config
+	for _, o := range opts {
+		o.apply(&c)
+	}
+	if err := checkConfig(reg, &c); err != nil {
+		return err
+	}
+
+	ctx, cancel := context.WithCancel(ctx)
+	defer cancel()
+	r := &run{reg: reg, ctx: ctx, entries: map[reflect.Type]*entry{}}
+	for _, s := range c.seeds {
+		e := &entry{done: make(chan struct{}), val: s.val}
+		close(e.done)
+		r.entries[s.typ] = e
+	}
+
+	errs := make([]error, len(c.outputs))
+	var outs sync.WaitGroup
+	for i, o := range c.outputs {
+		args := r.startDeps(o.spec)
+		outs.Add(1)
+		go func() {
+			defer outs.Done()
+			v, err := r.exec(o.spec, args)
+			if err != nil {
+				errs[i] = &OutputError{Target: o.target, Err: err}
+				return
+			}
+			o.write(v)
+		}()
+	}
+	outs.Wait()
+	cancel()
+	r.nodes.Wait()
+	return errors.Join(errs...)
+}
+
+// start returns the entry for t, starting its provider (and, first, its
+// non-lazy dependencies) if this is the first request for t in the run.
+func (r *run) start(t reflect.Type) *entry {
+	r.mu.Lock()
+	if e, ok := r.entries[t]; ok {
+		r.mu.Unlock()
+		return e
+	}
+	e := &entry{done: make(chan struct{})}
+	r.entries[t] = e
+	r.mu.Unlock()
+
+	sp := r.reg.providers[t]
+	if sp == nil { // only reachable via a misused Lazy; checkConfig catches the rest
+		e.err = fmt.Errorf("%w for %v", ErrNoProvider, t)
+		close(e.done)
+		return e
+	}
+	args := r.startDeps(sp)
+	r.nodes.Add(1)
+	go func() {
+		defer r.nodes.Done()
+		defer close(e.done)
+		e.val, e.err = r.exec(sp, args)
+	}()
+	return e
+}
+
+// startDeps starts every non-lazy dependency of sp. Recursion terminates
+// because Validate has rejected cycles.
+func (r *run) startDeps(sp *spec) []*entry {
+	args := make([]*entry, len(sp.deps))
+	for i, d := range sp.deps {
+		if !d.lazy {
+			args[i] = r.start(d.typ)
+		}
+	}
+	return args
+}
+
+// exec waits for sp's non-lazy dependencies, then calls it. If any
+// dependency failed, sp is not called and fails with a *DepError.
+func (r *run) exec(sp *spec, args []*entry) (v any, err error) {
+	for i, d := range sp.deps {
+		if d.lazy {
+			continue
+		}
+		a := args[i]
+		select {
+		case <-a.done:
+		case <-r.ctx.Done():
+			return nil, r.ctx.Err()
+		}
+		if a.err != nil {
+			return nil, &DepError{Type: d.typ, Err: a.err}
+		}
+	}
+	defer func() {
+		if p := recover(); p != nil {
+			v, err = nil, &PanicError{Value: p, Stack: debug.Stack()}
+		}
+	}()
+	return sp.call(r.ctx, r, args)
+}
+
+// ---------- Configuration checks ----------
+
+func checkConfig(reg *Registry, c *config) error {
+	var errs []error
+
+	seeded := map[reflect.Type]bool{}
+	for _, s := range c.seeds {
+		switch {
+		case seeded[s.typ]:
+			errs = append(errs, fmt.Errorf("reqgraph: %v seeded twice", s.typ))
+		case reg.providers[s.typ] != nil:
+			errs = append(errs, fmt.Errorf("reqgraph: %v is both seeded and provided", s.typ))
+		}
+		seeded[s.typ] = true
+	}
+
+	// Every type reachable from the outputs, through lazy edges too, needs
+	// a provider or a seed.
+	visited := map[reflect.Type]bool{}
+	var visit func(sp *spec)
+	visit = func(sp *spec) {
+		for _, d := range sp.deps {
+			if visited[d.typ] {
+				continue
+			}
+			visited[d.typ] = true
+			if seeded[d.typ] {
+				continue
+			}
+			p := reg.providers[d.typ]
+			if p == nil {
+				errs = append(errs, fmt.Errorf("%w for %v (needed by %s)", ErrNoProvider, d.typ, sp.name))
+				continue
+			}
+			visit(p)
+		}
+	}
+	for _, o := range c.outputs {
+		visit(o.spec)
+	}
+
+	// Output targets must not overlap: they are written concurrently.
+	outs := make([]output, 0, len(c.outputs))
+	for _, o := range c.outputs {
+		if o.size > 0 {
+			outs = append(outs, o)
+		}
+	}
+	sort.Slice(outs, func(i, j int) bool { return outs[i].addr < outs[j].addr })
+	for i := 1; i < len(outs); i++ {
+		prev, cur := outs[i-1], outs[i]
+		if cur.addr < prev.addr+prev.size {
+			errs = append(errs, fmt.Errorf("reqgraph: output targets %T and %T overlap", prev.target, cur.target))
+		}
+	}
+	return errors.Join(errs...)
+}
