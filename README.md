@@ -63,10 +63,18 @@ See `example_test.go` for a complete HTTP handler, and
     time. Reflection is used only to read `In`'s fields once at registration
     and to fill `In` per call.
   - Use `struct{}` for a node with no inputs.
-- **`Lazy[T]` is the only wrapper.** `Get() (T, error)` fetches on demand,
-  which makes a dependency conditional. A failed `Get` doesn't fail the caller
-  unless the caller returns the error, so `Lazy` also covers "tolerate a failed
-  dependency". There is no separate `Optional`.
+- **Two wrappers.** An input field is one of:
+
+  | Field     | Starts               | If it fails                 |
+  |-----------|----------------------|-----------------------------|
+  | `T`       | right away           | the node fails, uncalled    |
+  | `Try[T]`  | right away           | the node gets the error     |
+  | `Lazy[T]` | when `Get` is called | the node gets the error     |
+
+  `Lazy[T]` makes a dependency conditional: it's fetched only if the node
+  calls `Get`. `Try[T]` makes it optional without giving up overlap: the
+  node is called once it has finished, and `Get` returns its value or error
+  without blocking. `NewTry(v, err)` builds one for unit tests.
 - **Scheduling.** `Run` follows the non-lazy edges back from the outputs and
   starts every needed node right away. Each node waits on its own inputs, so
   independent work overlaps automatically. To overlap an extra piece of I/O,

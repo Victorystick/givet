@@ -7,6 +7,7 @@
 //		User    User
 //		Session Session
 //		Flags   givet.Lazy[Flags] // fetched only if Get is called
+//		Avatar  givet.Try[Avatar] // fetched eagerly; a failure doesn't fail Perms
 //	}
 //
 //	givet.Provide(reg, func(ctx context.Context, in permsIn) (Perms, error) { ... })
@@ -46,7 +47,8 @@ func NewRegistry() *Registry {
 // Provide registers f as the provider of R. In must be a struct whose
 // exported fields are the provider's dependencies, keyed by field type;
 // use struct{} for a provider with no inputs. A field of type Lazy[T] is a
-// lazy dependency.
+// lazy dependency, and a field of type Try[T] is a dependency whose failure
+// the provider handles itself.
 //
 // Provide panics on programmer errors: a duplicate provider for R, an R
 // declared as a seed, an In that is not a struct or has unexported fields,
@@ -191,18 +193,27 @@ func cyclePath(stack []reflect.Type, back reflect.Type) []reflect.Type {
 
 // ---------- Specs: a callable node with typed dependencies ----------
 
+type depKind int
+
+const (
+	plainDep depKind = iota // a T field: started eagerly, its failure fails the node
+	lazyDep                 // a Lazy[T] field: started by Get
+	tryDep                  // a Try[T] field: started eagerly, its failure is passed in
+)
+
 type dep struct {
 	typ   reflect.Type // the dependency's key
 	field int          // index of the field in In
-	lazy  bool
-	bind  func(*run) reflect.Value // lazy only: builds a bound Lazy[T]
+	kind  depKind
+	bind  func(*run) reflect.Value   // lazyDep only: builds a bound Lazy[T]
+	fill  func(*entry) reflect.Value // tryDep only: builds a Try[T] from the result
 }
 
 type spec struct {
 	name string
 	deps []dep
 	// call builds In from the resolved dependencies and invokes the user
-	// function. args[i] is the resolved entry for deps[i], nil for lazy deps.
+	// function. args[i] is the finished entry for deps[i], nil for lazy deps.
 	call func(ctx context.Context, r *run, args []*entry) (any, error)
 }
 
@@ -219,11 +230,17 @@ func buildSpec[In, R any](f func(context.Context, In) (R, error)) *spec {
 			panic(fmt.Sprintf("givet: field %v.%s must be exported (its type may be unexported)", inT, sf.Name))
 		}
 		d := dep{typ: sf.Type, field: i}
-		if sf.Type.Implements(lazyIface) {
+		switch {
+		case sf.Type.Implements(lazyIface):
 			proto := reflect.Zero(sf.Type).Interface().(lazyField)
 			d.typ = proto.lazyElem()
-			d.lazy = true
+			d.kind = lazyDep
 			d.bind = proto.bind
+		case sf.Type.Implements(tryIface):
+			proto := reflect.Zero(sf.Type).Interface().(tryField)
+			d.typ = proto.tryElem()
+			d.kind = tryDep
+			d.fill = proto.fill
 		}
 		deps = append(deps, d)
 	}
@@ -232,10 +249,13 @@ func buildSpec[In, R any](f func(context.Context, In) (R, error)) *spec {
 		var in In
 		v := reflect.ValueOf(&in).Elem()
 		for i, d := range deps {
-			if d.lazy {
-				v.Field(d.field).Set(d.bind(r))
-			} else {
+			switch d.kind {
+			case plainDep:
 				v.Field(d.field).Set(valueOf(args[i].val, d.typ))
+			case lazyDep:
+				v.Field(d.field).Set(d.bind(r))
+			case tryDep:
+				v.Field(d.field).Set(d.fill(args[i]))
 			}
 		}
 		out, err := f(ctx, in)

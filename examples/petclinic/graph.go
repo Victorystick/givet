@@ -25,8 +25,8 @@ func NewRegistry(b Backends) *givet.Registry {
 		return OwnerID(in.P.OwnerId), nil
 	})
 
-	// Domain nodes. Pet, Appointments and MaybeInsurance depend only on
-	// PetID, so they're fetched in parallel; PetOwner waits for Pet.
+	// Domain nodes. Pet, Appointments and Insurance depend only on PetID,
+	// so they're fetched in parallel; PetOwner waits for Pet.
 	givet.Provide(reg, func(ctx context.Context, in struct{ ID PetID }) (Pet, error) {
 		return b.Pet(ctx, in.ID)
 	})
@@ -42,14 +42,8 @@ func NewRegistry(b Backends) *givet.Registry {
 	givet.Provide(reg, func(ctx context.Context, in struct{ ID PetID }) (Appointments, error) {
 		return b.Appointments(ctx, in.ID)
 	})
-	givet.Provide(reg, func(ctx context.Context, in struct{ ID PetID }) (MaybeInsurance, error) {
-		// The profile is still useful without insurance, so a failure is
-		// swallowed here instead of failing every dependent.
-		ins, err := b.Insurance(ctx, in.ID)
-		if err != nil {
-			return MaybeInsurance{}, nil
-		}
-		return MaybeInsurance{Insurance: ins, OK: true}, nil
+	givet.Provide(reg, func(ctx context.Context, in struct{ ID PetID }) (Insurance, error) {
+		return b.Insurance(ctx, in.ID)
 	})
 	givet.Provide(reg, func(ctx context.Context, in struct{ ID OwnerID }) (Owner, error) {
 		return b.Owner(ctx, in.ID)
@@ -58,12 +52,14 @@ func NewRegistry(b Backends) *givet.Registry {
 		return b.PetsOf(ctx, in.ID)
 	})
 
-	// Responses, keyed by the generated sum types.
+	// Responses, keyed by the generated sum types. The profile is still
+	// useful without insurance, so Insurance is a Try: it's fetched
+	// alongside the rest, and if it fails the field is left out.
 	givet.Provide(reg, func(_ context.Context, in struct {
 		P   Pet
 		O   PetOwner
 		A   Appointments
-		Ins MaybeInsurance
+		Ins givet.Try[Insurance]
 	}) (api.GetPetProfileRes, error) {
 		res := &api.PetProfile{
 			Pet:          apiPet(in.P),
@@ -73,8 +69,8 @@ func NewRegistry(b Backends) *givet.Registry {
 		for i, a := range in.A {
 			res.Appointments[i] = api.Appointment{Date: a.Date, Reason: a.Reason}
 		}
-		if in.Ins.OK {
-			res.Insurance.SetTo(api.Insurance{Provider: in.Ins.Provider, Policy: in.Ins.Policy})
+		if ins, err := in.Ins.Get(); err == nil {
+			res.Insurance.SetTo(api.Insurance{Provider: ins.Provider, Policy: ins.Policy})
 		}
 		return res, nil
 	})

@@ -195,18 +195,19 @@ func (r *run) start(t reflect.Type) *entry {
 func (r *run) startDeps(sp *spec) []*entry {
 	args := make([]*entry, len(sp.deps))
 	for i, d := range sp.deps {
-		if !d.lazy {
+		if d.kind != lazyDep {
 			args[i] = r.start(d.typ)
 		}
 	}
 	return args
 }
 
-// exec waits for sp's non-lazy dependencies, then calls it. If any
-// dependency failed, sp is not called and fails with a *DepError.
+// exec waits for sp's non-lazy dependencies, then calls it. If a plain
+// dependency failed, sp is not called and fails with a *DepError; a failed
+// Try dependency is passed to sp instead.
 func (r *run) exec(sp *spec, args []*entry) (v any, err error) {
 	for i, d := range sp.deps {
-		if d.lazy {
+		if d.kind == lazyDep {
 			continue
 		}
 		a := args[i]
@@ -215,7 +216,7 @@ func (r *run) exec(sp *spec, args []*entry) (v any, err error) {
 		case <-r.ctx.Done():
 			return nil, r.ctx.Err()
 		}
-		if a.err != nil {
+		if a.err != nil && d.kind == plainDep {
 			return nil, &DepError{Type: d.typ, Err: a.err}
 		}
 	}

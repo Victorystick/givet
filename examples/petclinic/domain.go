@@ -45,13 +45,6 @@ type (
 		Provider string
 		Policy   string
 	}
-
-	// MaybeInsurance is the requested pet's insurance, if the insurer could
-	// be reached. OK is false otherwise.
-	MaybeInsurance struct {
-		Insurance
-		OK bool
-	}
 )
 
 // ErrNotFound is returned by Backends for unknown IDs.

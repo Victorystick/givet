@@ -19,8 +19,9 @@ givet keys nodes by type, so the two fit together like this:
   `ErrNotFound` to the operation's 404.
 
 `GET /pets/{id}` fetches the pet, its appointments and its insurance in
-parallel, then the owner once the pet is known. A failing insurer only drops
-the optional `insurance` field. See `server_test.go`, which calls the API
+parallel, then the owner once the pet is known. Insurance is a
+`givet.Try[Insurance]` input, so a failing insurer only drops the optional
+`insurance` field. See `server_test.go`, which calls the API
 through the generated client.
 
 This module needs Go 1.26, because ogen v1.25 does.
