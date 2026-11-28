@@ -4,8 +4,8 @@ import (
 	"context"
 	"fmt"
 
-	"github.com/Victorystick/givet"
-	"github.com/Victorystick/givet/examples/petclinic/api"
+	"github.com/victorystick/givet"
+	"github.com/victorystick/givet/examples/petclinic/api"
 )
 
 // NewRegistry describes every operation of the API as one graph. Each

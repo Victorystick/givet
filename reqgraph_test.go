@@ -495,3 +495,28 @@ func BenchmarkRun(b *testing.B) {
 		}
 	}
 }
+
+// A Lazy kept past the end of its run must not start its provider.
+func TestLazyAfterRunDoesNotStart(t *testing.T) {
+	type late int
+	var calls atomic.Int32
+	reg := NewRegistry()
+	Provide(reg, func(ctx context.Context, _ none) (late, error) {
+		calls.Add(1)
+		return 1, nil
+	})
+	var kept Lazy[late]
+	var n int
+	mustRun(t, reg, Out(&n, func(ctx context.Context, in struct{ L Lazy[late] }) (int, error) {
+		kept = in.L // escapes the node
+		return 0, nil
+	}))
+
+	if _, err := kept.Get(); !errors.Is(err, context.Canceled) {
+		t.Errorf("Get after Run: err = %v, want context.Canceled", err)
+	}
+	time.Sleep(20 * time.Millisecond) // give a stray goroutine time to call it
+	if c := calls.Load(); c != 0 {
+		t.Errorf("provider called %d times after Run returned, want 0", c)
+	}
+}

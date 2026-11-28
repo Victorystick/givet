@@ -12,8 +12,9 @@ var (
 	ErrNoProvider = errors.New("givet: no provider or seed")
 	// ErrCycle is matched by *CycleError.
 	ErrCycle = errors.New("givet: dependency cycle")
-	// ErrNotBound is returned by Get on a Lazy that wasn't created by Run.
-	ErrNotBound = errors.New("givet: Lazy used outside of Run")
+	// ErrNotBound is returned by Get on a Lazy or Try that wasn't created
+	// by Run (or, for Try, by NewTry), such as a zero value.
+	ErrNotBound = errors.New("givet: Lazy or Try not created by Run")
 )
 
 // DepError reports that a dependency of type Type could not be produced.

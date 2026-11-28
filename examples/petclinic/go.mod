@@ -1,12 +1,12 @@
-module github.com/Victorystick/givet/examples/petclinic
+module github.com/victorystick/givet/examples/petclinic
 
 go 1.26.0
 
 require (
-	github.com/Victorystick/givet v0.0.0
 	github.com/go-faster/errors v0.8.0
 	github.com/go-faster/jx v1.2.0
 	github.com/ogen-go/ogen v1.25.0
+	github.com/victorystick/givet v0.0.0
 	go.opentelemetry.io/otel v1.47.0
 	go.opentelemetry.io/otel/metric v1.47.0
 	go.opentelemetry.io/otel/trace v1.47.0
@@ -40,6 +40,6 @@ require (
 	gopkg.in/yaml.v2 v2.4.0 // indirect
 )
 
-replace github.com/Victorystick/givet => ../..
+replace github.com/victorystick/givet => ../..
 
 tool github.com/ogen-go/ogen/cmd/ogen

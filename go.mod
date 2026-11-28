@@ -1,3 +1,3 @@
-module github.com/Victorystick/givet
+module github.com/victorystick/givet
 
-go 1.24.7
+go 1.24

@@ -9,7 +9,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/Victorystick/givet/examples/petclinic/api"
+	"github.com/victorystick/givet/examples/petclinic/api"
 )
 
 // fakeBackends serves fixed data with a small delay per call. It counts

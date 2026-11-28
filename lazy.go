@@ -7,6 +7,10 @@ import "reflect"
 // a node start its own work before waiting on an input.
 //
 // Lazy edges count as edges for cycle detection.
+//
+// A Lazy belongs to its run. Call Get from the node it was passed to, or
+// from goroutines the node waits for; once Run's outputs are done, Get no
+// longer starts anything and returns the context's error.
 type Lazy[T any] struct {
 	r *run
 }

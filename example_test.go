@@ -9,7 +9,7 @@ import (
 	"net/http/httptest"
 	"time"
 
-	"github.com/Victorystick/givet"
+	"github.com/victorystick/givet"
 )
 
 type (

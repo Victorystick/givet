@@ -105,6 +105,7 @@ type run struct {
 
 	mu      sync.Mutex
 	entries map[reflect.Type]*entry
+	closed  bool // set once the outputs are done; no new nodes start after
 	nodes   sync.WaitGroup
 }
 
@@ -158,12 +159,19 @@ func Run(ctx context.Context, reg *Registry, opts ...RunOption) error {
 	}
 	outs.Wait()
 	cancel()
+	// From here on, start doesn't start new nodes: a Lazy kept past its
+	// node (or past Run) gets the context's error. Setting closed under mu
+	// orders every nodes.Add before the Wait below.
+	r.mu.Lock()
+	r.closed = true
+	r.mu.Unlock()
 	r.nodes.Wait()
 	return errors.Join(errs...)
 }
 
 // start returns the entry for t, starting its provider (and, first, its
 // non-lazy dependencies) if this is the first request for t in the run.
+// Once the run is closed, a new request fails with the context's error.
 func (r *run) start(t reflect.Type) *entry {
 	r.mu.Lock()
 	if e, ok := r.entries[t]; ok {
@@ -172,16 +180,23 @@ func (r *run) start(t reflect.Type) *entry {
 	}
 	e := &entry{done: make(chan struct{})}
 	r.entries[t] = e
+	if r.closed {
+		r.mu.Unlock()
+		e.err = r.ctx.Err()
+		close(e.done)
+		return e
+	}
+	r.nodes.Add(1) // under mu, so it can't race with Run's nodes.Wait
 	r.mu.Unlock()
 
 	sp := r.reg.providers[t]
 	if sp == nil { // only reachable via a misused Lazy; checkConfig catches the rest
 		e.err = fmt.Errorf("%w for %v", ErrNoProvider, t)
 		close(e.done)
+		r.nodes.Done()
 		return e
 	}
 	args := r.startDeps(sp)
-	r.nodes.Add(1)
 	go func() {
 		defer r.nodes.Done()
 		defer close(e.done)

@@ -4,8 +4,8 @@ import (
 	"context"
 	"errors"
 
-	"github.com/Victorystick/givet"
-	"github.com/Victorystick/givet/examples/petclinic/api"
+	"github.com/victorystick/givet"
+	"github.com/victorystick/givet/examples/petclinic/api"
 )
 
 // NewServer returns the HTTP server for the API. The graph is validated
