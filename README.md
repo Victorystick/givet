@@ -229,6 +229,24 @@ Node names are Go type names, never request data, so they're safe to use as
 metric attributes. [`examples/petclinic`](examples/petclinic) wires both
 into an ogen server, whose server span becomes each run's parent.
 
+## Graphs
+
+`reg.Graph()` returns the registry as plain data: its nodes (provided
+types, declared seeds, and missing dependencies) and its edges, each
+marked plain, `Try` or `Lazy`. `Subgraph(types...)` keeps only what the
+given types need, for showing what one endpoint depends on. `Mermaid()`
+renders a graph as a Mermaid flowchart, which GitHub and many documentation
+tools display as a diagram:
+
+```go
+g := reg.Graph().Subgraph(reflect.TypeFor[api.GetPetProfileRes]())
+fmt.Println(g.Mermaid())
+```
+
+Other formats, such as DOT, can be written from the `Nodes` and `Edges`
+fields. [`examples/petclinic`](examples/petclinic) puts its graph in its
+README, with a test that fails when the diagram is out of date.
+
 ## Performance
 
 `BenchmarkRun` (about 20 trivial nodes, 10 outputs) takes about 24 µs and 155
