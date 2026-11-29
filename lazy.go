@@ -25,7 +25,7 @@ func (l Lazy[T]) Get() (T, error) {
 		return zero, ErrNotBound
 	}
 	t := reflect.TypeFor[T]()
-	e := l.r.start(t)
+	e := l.r.start(t, true)
 	select {
 	case <-e.done:
 	case <-l.r.ctx.Done():

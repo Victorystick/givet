@@ -10,6 +10,7 @@ import (
 	"time"
 
 	"github.com/victorystick/givet/examples/petclinic/api"
+	"go.opentelemetry.io/otel/trace"
 )
 
 // fakeBackends serves fixed data with a small delay per call. It counts
@@ -30,7 +31,11 @@ var (
 	schedule = map[PetID][]Appointment{1: {{day(3), "vaccination"}, {day(17), "check-up"}}}
 )
 
-func (f *fakeBackends) enter(name string) func() {
+// enter records a call to the backend name. Like an instrumented client,
+// it starts a span from ctx, so the call shows up in traces under the node
+// that made it.
+func (f *fakeBackends) enter(ctx context.Context, name string) func() {
+	_, span := trace.SpanFromContext(ctx).TracerProvider().Tracer("fakebackends").Start(ctx, "backend."+name)
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.calls == nil {
@@ -44,19 +49,20 @@ func (f *fakeBackends) enter(name string) func() {
 		f.mu.Lock()
 		f.inFlight--
 		f.mu.Unlock()
+		span.End()
 	}
 }
 
-func (f *fakeBackends) Pet(_ context.Context, id PetID) (Pet, error) {
-	defer f.enter("Pet")()
+func (f *fakeBackends) Pet(ctx context.Context, id PetID) (Pet, error) {
+	defer f.enter(ctx, "Pet")()
 	if p, ok := pets[id]; ok {
 		return p, nil
 	}
 	return Pet{}, ErrNotFound
 }
 
-func (f *fakeBackends) PetsOf(_ context.Context, id OwnerID) ([]Pet, error) {
-	defer f.enter("PetsOf")()
+func (f *fakeBackends) PetsOf(ctx context.Context, id OwnerID) ([]Pet, error) {
+	defer f.enter(ctx, "PetsOf")()
 	var out []Pet
 	for i := PetID(1); i <= PetID(len(pets)); i++ {
 		if pets[i].Owner == id {
@@ -66,21 +72,21 @@ func (f *fakeBackends) PetsOf(_ context.Context, id OwnerID) ([]Pet, error) {
 	return out, nil
 }
 
-func (f *fakeBackends) Owner(_ context.Context, id OwnerID) (Owner, error) {
-	defer f.enter("Owner")()
+func (f *fakeBackends) Owner(ctx context.Context, id OwnerID) (Owner, error) {
+	defer f.enter(ctx, "Owner")()
 	if o, ok := owners[id]; ok {
 		return o, nil
 	}
 	return Owner{}, ErrNotFound
 }
 
-func (f *fakeBackends) Appointments(_ context.Context, id PetID) ([]Appointment, error) {
-	defer f.enter("Appointments")()
+func (f *fakeBackends) Appointments(ctx context.Context, id PetID) ([]Appointment, error) {
+	defer f.enter(ctx, "Appointments")()
 	return schedule[id], nil
 }
 
-func (f *fakeBackends) Insurance(_ context.Context, id PetID) (Insurance, error) {
-	defer f.enter("Insurance")()
+func (f *fakeBackends) Insurance(ctx context.Context, id PetID) (Insurance, error) {
+	defer f.enter(ctx, "Insurance")()
 	if f.insurerDown {
 		return Insurance{}, errors.New("insurer unavailable")
 	}
@@ -90,7 +96,12 @@ func (f *fakeBackends) Insurance(_ context.Context, id PetID) (Insurance, error)
 // newClient serves the API over HTTP and returns the generated client.
 func newClient(t *testing.T, b Backends) *api.Client {
 	t.Helper()
-	srv, err := NewServer(b)
+	return newClientWith(t, b, Telemetry{})
+}
+
+func newClientWith(t *testing.T, b Backends, tel Telemetry) *api.Client {
+	t.Helper()
+	srv, err := NewServer(b, tel)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -165,7 +176,7 @@ func TestPetProfileNotFound(t *testing.T) {
 func TestPetWithUnknownOwnerIsServerError(t *testing.T) {
 	// Pet 3's owner doesn't exist. That's a server-side inconsistency, not a
 	// missing pet, so it must not become a 404.
-	srv, err := NewServer(&fakeBackends{})
+	srv, err := NewServer(&fakeBackends{}, Telemetry{})
 	if err != nil {
 		t.Fatal(err)
 	}

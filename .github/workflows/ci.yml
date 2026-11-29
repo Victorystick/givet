@@ -48,6 +48,34 @@ jobs:
       - name: Test
         run: go test -race ./...
 
+  otelgivet:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: otelgivet
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-go@v5
+        with:
+          go-version-file: otelgivet/go.mod
+          cache-dependency-path: otelgivet/go.sum
+
+      - name: Check formatting
+        run: |
+          unformatted=$(gofmt -l .)
+          if [ -n "$unformatted" ]; then
+            echo "These files need gofmt:"
+            echo "$unformatted"
+            exit 1
+          fi
+
+      - name: Vet
+        run: go vet ./...
+
+      - name: Test
+        run: go test -race ./...
+
   example-petclinic:
     runs-on: ubuntu-latest
     defaults:
