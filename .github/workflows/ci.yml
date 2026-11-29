@@ -23,9 +23,9 @@ jobs:
           - name: stable
             version: stable
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v7
         with:
           go-version: ${{ matrix.version }}
           go-version-file: ${{ matrix.version-file }}
@@ -54,9 +54,9 @@ jobs:
       run:
         working-directory: otelgivet
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v7
         with:
           go-version-file: otelgivet/go.mod
           cache-dependency-path: otelgivet/go.sum
@@ -82,9 +82,9 @@ jobs:
       run:
         working-directory: examples/petclinic
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: actions/setup-go@v5
+      - uses: actions/setup-go@v7
         with:
           go-version-file: examples/petclinic/go.mod
           cache-dependency-path: examples/petclinic/go.sum

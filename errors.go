@@ -49,9 +49,18 @@ func (e *CycleError) Error() string   { return "givet: dependency cycle: " + typ
 func (e *CycleError) Is(t error) bool { return t == ErrCycle }
 
 // PanicError is a recovered panic from a provider or output function.
+//
+// Its message holds only the panic's value, so it's safe to log as one line
+// or to send to a client. The goroutine's stack trace is in Stack; log it
+// where you handle the error:
+//
+//	var pe *givet.PanicError
+//	if errors.As(err, &pe) {
+//		slog.Error("node panicked", "panic", pe.Value, "stack", string(pe.Stack))
+//	}
 type PanicError struct {
-	Value any
-	Stack []byte
+	Value any    // the value passed to panic
+	Stack []byte // the stack trace where it was recovered, from debug.Stack
 }
 
-func (e *PanicError) Error() string { return fmt.Sprintf("panic: %v\n%s", e.Value, e.Stack) }
+func (e *PanicError) Error() string { return fmt.Sprintf("givet: panic: %v", e.Value) }
