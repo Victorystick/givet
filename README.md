@@ -103,6 +103,42 @@ See `example_test.go` for a complete HTTP handler, and
   waits for any node still running, so nothing outlives `Run` as long as nodes
   respect `ctx`. Output targets must not be read until `Run` returns.
 
+## Testing
+
+givet has no testing API of its own; ordinary Go patterns cover it.
+
+- **One provider:** call it. A provider is a plain function, so build its
+  input struct from values, using `givet.NewTry(v, err)` for `Try` inputs. A
+  provider with `Lazy` inputs needs a run, since a `Lazy` only works inside
+  one; test it through `Run` instead.
+- **A whole run against fakes:** have the function that builds the registry
+  take its external dependencies (clients, stores) as interfaces, and pass
+  fakes in tests:
+
+  ```go
+  type Backends interface {
+      Pet(ctx context.Context, id PetID) (Pet, error)
+      // ...
+  }
+
+  func NewRegistry(b Backends) *givet.Registry {
+      reg := givet.NewRegistry()
+      givet.Provide(reg, func(ctx context.Context, in struct{ ID PetID }) (Pet, error) {
+          return b.Pet(ctx, in.ID)
+      })
+      // ...
+      return reg
+  }
+  ```
+
+  A fake can also fail on demand, to test how the graph handles a failing
+  service. Building a registry is cheap, so build one per test.
+- **Part of the graph:** ask `Run` for only the outputs under test. A run
+  needs only the seeds those outputs depend on.
+
+[`examples/petclinic`](examples/petclinic) tests its API this way, through
+the generated HTTP client.
+
 ## Deadlines and timeouts
 
 givet has no timeout options of its own. Every node receives a
