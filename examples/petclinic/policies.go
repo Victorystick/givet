@@ -3,10 +3,6 @@ package petclinic
 import (
 	"context"
 	"errors"
-	"fmt"
-	"maps"
-	"reflect"
-	"slices"
 
 	"github.com/victorystick/givet"
 	"github.com/victorystick/givet/examples/petclinic/api"
@@ -16,61 +12,19 @@ import (
 // The client names the policies it wants, and the run evaluates only what
 // those need. A requested name ends up in exactly one of the response's
 // policies, errors or unknown.
-
-type medicalRecordIn struct {
-	S Staff
-	P Pet
-}
-
-// medicalRecordPolicy decides access to the pet's medical record: vets
-// and nurses may read it, and only a vet at the pet's own clinic may edit
-// it.
-func medicalRecordPolicy(_ context.Context, in medicalRecordIn) (api.MedicalRecordPolicy, error) {
-	switch in.S.Role {
-	case Vet:
-		return api.MedicalRecordPolicy{View: true, Edit: in.S.Clinic == in.P.Clinic}, nil
-	case Nurse:
-		return api.MedicalRecordPolicy{View: true}, nil
-	default:
-		return api.MedicalRecordPolicy{}, nil
-	}
-}
-
-type balanceWarningIn struct {
-	S       Staff
-	Overdue givet.Lazy[OverdueInvoices] // read only for reception
-}
-
-// balanceWarningPolicy decides whether to warn about the owner's overdue
-// invoices. Only reception handles billing, so for anyone else the
-// invoices aren't fetched at all.
-func balanceWarningPolicy(_ context.Context, in balanceWarningIn) (api.BalanceWarningPolicy, error) {
-	if in.S.Role != Reception {
-		return api.BalanceWarningPolicy{}, nil
-	}
-	overdue, err := in.Overdue.Get()
-	if err != nil || len(overdue) == 0 {
-		return api.BalanceWarningPolicy{}, err
-	}
-	var total int64
-	oldest := overdue[0].Due
-	for _, inv := range overdue {
-		total += inv.AmountCents
-		if inv.Due.Before(oldest) {
-			oldest = inv.Due
-		}
-	}
-	res := api.BalanceWarningPolicy{Show: true}
-	res.AmountDueCents.SetTo(total)
-	res.OverdueSince.SetTo(oldest)
-	return res, nil
-}
+//
+// Each policy is a property of PetPolicies in the spec, and a function
+// named after it in a file of its own: the policy medicalRecord is
+// medicalRecordPolicy, in policy_medical_record.go. go generate writes the
+// rest into policies_gen.go: the table from names to response fields, and
+// the Provide call for each function. A policy function takes only nodes,
+// never backends; data that a policy needs and no node provides is a new
+// node in graph.go.
 
 // A policyField is how a request for one policy fills its field of the
 // response. petPolicies, the table of them by name, is generated from the
 // spec into policies_gen.go.
 type policyField struct {
-	node reflect.Type // the policy's node, which needs a provider
 	// output returns the output that fills the field of p, and the
 	// output's target, to match it with the output's error.
 	output func(p *api.PetPolicies) (out givet.RunOption, target any)
@@ -81,7 +35,6 @@ type policyField struct {
 // O, so that a policy left unset is omitted from the response.
 func policy[T, O any](field func(*api.PetPolicies) *O, wrap func(T) O) policyField {
 	return policyField{
-		node: reflect.TypeFor[T](),
 		output: func(p *api.PetPolicies) (givet.RunOption, any) {
 			dst := field(p)
 			return givet.Out(dst, func(_ context.Context, in struct{ V T }) (O, error) {
@@ -89,22 +42,6 @@ func policy[T, O any](field func(*api.PetPolicies) *O, wrap func(T) O) policyFie
 			}), dst
 		},
 	}
-}
-
-// checkPolicies reports policies in the spec that reg has no provider for.
-// Without this, a request for such a policy would fail as a whole.
-func checkPolicies(reg *givet.Registry) error {
-	provided := map[reflect.Type]bool{}
-	for _, n := range reg.Graph().Nodes {
-		provided[n.Type] = !n.Seed && !n.Missing
-	}
-	var errs []error
-	for _, name := range slices.Sorted(maps.Keys(petPolicies)) {
-		if t := petPolicies[name].node; !provided[t] {
-			errs = append(errs, fmt.Errorf("policy %q: %w for %v", name, givet.ErrNoProvider, t))
-		}
-	}
-	return errors.Join(errs...)
 }
 
 func (h *handler) GetPetPolicies(ctx context.Context, params api.GetPetPoliciesParams) (*api.PetPoliciesResponse, error) {

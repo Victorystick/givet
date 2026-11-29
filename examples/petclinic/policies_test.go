@@ -2,7 +2,6 @@ package petclinic
 
 import (
 	"context"
-	"errors"
 	"maps"
 	"net/http"
 	"net/http/httptest"
@@ -11,7 +10,6 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/victorystick/givet"
 	"github.com/victorystick/givet/examples/petclinic/api"
 )
 
@@ -156,49 +154,5 @@ func TestPetPoliciesRequiresNames(t *testing.T) {
 		if rec.Code != http.StatusBadRequest {
 			t.Errorf("%q: status = %d, want 400", query, rec.Code)
 		}
-	}
-}
-
-// The policies' rules, tested by calling them directly.
-
-func TestMedicalRecordPolicy(t *testing.T) {
-	tests := []struct {
-		who        StaffID
-		view, edit bool
-	}{
-		{100, true, true},   // a vet at the pet's clinic
-		{101, true, false},  // a vet at another clinic
-		{102, true, false},  // a nurse
-		{103, false, false}, // reception
-	}
-	for _, tt := range tests {
-		got, err := medicalRecordPolicy(context.Background(), medicalRecordIn{S: staff[tt.who], P: pets[1]})
-		if err != nil || got.View != tt.view || got.Edit != tt.edit {
-			t.Errorf("%s (%s): got %+v, %v; want view %v, edit %v",
-				staff[tt.who].Name, staff[tt.who].Role, got, err, tt.view, tt.edit)
-		}
-	}
-}
-
-func TestBalanceWarningPolicy(t *testing.T) {
-	invoices, fetched := givet.NewLazy(OverdueInvoices(overdue[10]), nil)
-	got, err := balanceWarningPolicy(context.Background(), balanceWarningIn{S: staff[102], Overdue: invoices})
-	if err != nil || got.Show {
-		t.Errorf("nurse: got %+v, %v; want not shown", got, err)
-	}
-	if fetched() {
-		t.Error("nurse: fetched invoices")
-	}
-
-	none, _ := givet.NewLazy(OverdueInvoices(nil), nil)
-	got, err = balanceWarningPolicy(context.Background(), balanceWarningIn{S: staff[103], Overdue: none})
-	if err != nil || got.Show || got.AmountDueCents.IsSet() {
-		t.Errorf("reception, nothing overdue: got %+v, %v; want not shown", got, err)
-	}
-
-	down := errors.New("billing service unavailable")
-	failing, _ := givet.NewLazy(OverdueInvoices(nil), down)
-	if _, err := balanceWarningPolicy(context.Background(), balanceWarningIn{S: staff[103], Overdue: failing}); !errors.Is(err, down) {
-		t.Errorf("reception, billing down: err = %v, want %v", err, down)
 	}
 }

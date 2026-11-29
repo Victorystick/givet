@@ -74,10 +74,10 @@ func NewRegistry(b Backends) *givet.Registry {
 	})
 
 	// Policies for GET /pets/{id}/policies, keyed by their generated
-	// types. The handler asks for those that the request names; see
-	// policies.go.
-	givet.Provide(reg, medicalRecordPolicy)
-	givet.Provide(reg, balanceWarningPolicy)
+	// types: one Provide per policy in the spec, generated into
+	// policies_gen.go. The handler asks for those that the request names;
+	// see policies.go.
+	providePolicies(reg)
 
 	return reg
 }
