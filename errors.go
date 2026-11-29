@@ -13,7 +13,7 @@ var (
 	// ErrCycle is matched by *CycleError.
 	ErrCycle = errors.New("givet: dependency cycle")
 	// ErrNotBound is returned by Get on a Lazy or Try that wasn't created
-	// by Run (or, for Try, by NewTry), such as a zero value.
+	// by Run, NewLazy or NewTry, such as a zero value.
 	ErrNotBound = errors.New("givet: Lazy or Try not created by Run")
 )
 

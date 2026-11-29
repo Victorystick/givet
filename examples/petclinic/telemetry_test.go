@@ -38,12 +38,13 @@ func TestPetProfileTrace(t *testing.T) {
 
 	// node -> the backend it calls ("" for nodes that call none)
 	nodes := map[string]string{
-		"petclinic.PetID":        "",
-		"petclinic.Pet":          "backend.Pet",
-		"petclinic.PetOwner":     "backend.Owner",
-		"petclinic.Appointments": "backend.Appointments",
-		"petclinic.Insurance":    "backend.Insurance",
-		"api.GetPetProfileRes":   "",
+		"petclinic.PetID":            "",
+		"petclinic.Pet":              "backend.Pet",
+		"petclinic.PetOwner":         "backend.Owner",
+		"petclinic.LiveAppointments": "backend.Appointments",
+		"petclinic.Appointments":     "",
+		"petclinic.Insurance":        "backend.Insurance",
+		"api.GetPetProfileRes":       "",
 	}
 	for node, backend := range nodes {
 		s, ok := byName[node]
@@ -61,8 +62,10 @@ func TestPetProfileTrace(t *testing.T) {
 			t.Errorf("%s isn't a child of %s", backend, node)
 		}
 	}
-	if _, ok := byName["petclinic.OwnedPets"]; ok {
-		t.Error("span for OwnedPets, which a pet profile doesn't need")
+	for _, unneeded := range []string{"petclinic.OwnedPets", "petclinic.CachedAppointments"} {
+		if _, ok := byName[unneeded]; ok {
+			t.Errorf("span for %s, which this request didn't need", unneeded)
+		}
 	}
 
 	if s := byName["petclinic.Insurance"]; s.Status().Code != codes.Error {

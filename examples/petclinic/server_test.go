@@ -16,7 +16,8 @@ import (
 // fakeBackends serves fixed data with a small delay per call. It counts
 // calls and records the peak number of calls in flight.
 type fakeBackends struct {
-	insurerDown bool
+	insurerDown   bool
+	schedulerDown bool
 
 	mu       sync.Mutex
 	calls    map[string]int
@@ -29,6 +30,8 @@ var (
 	pets     = map[PetID]Pet{1: {1, "Rex", "dog", 10}, 2: {2, "Tom", "cat", 10}, 3: {3, "Stray", "cat", 99}}
 	owners   = map[OwnerID]Owner{10: {10, "Ada"}}
 	schedule = map[PetID][]Appointment{1: {{day(3), "vaccination"}, {day(17), "check-up"}}}
+	// The cache is a sync behind: it hasn't seen the check-up yet.
+	cachedSchedule = map[PetID][]Appointment{1: {{day(3), "vaccination"}}}
 )
 
 // enter records a call to the backend name. Like an instrumented client,
@@ -82,7 +85,15 @@ func (f *fakeBackends) Owner(ctx context.Context, id OwnerID) (Owner, error) {
 
 func (f *fakeBackends) Appointments(ctx context.Context, id PetID) ([]Appointment, error) {
 	defer f.enter(ctx, "Appointments")()
+	if f.schedulerDown {
+		return nil, errors.New("scheduling service unavailable")
+	}
 	return schedule[id], nil
+}
+
+func (f *fakeBackends) CachedAppointments(ctx context.Context, id PetID) ([]Appointment, error) {
+	defer f.enter(ctx, "CachedAppointments")()
+	return cachedSchedule[id], nil
 }
 
 func (f *fakeBackends) Insurance(ctx context.Context, id PetID) (Insurance, error) {
@@ -144,6 +155,9 @@ func TestPetProfile(t *testing.T) {
 	if b.calls["PetsOf"] != 0 {
 		t.Error("PetsOf called; it isn't needed for a pet profile")
 	}
+	if b.calls["CachedAppointments"] != 0 {
+		t.Error("CachedAppointments called, although the scheduling service answered")
+	}
 	if b.peak < 3 {
 		t.Errorf("at most %d backend calls overlapped, want 3", b.peak)
 	}
@@ -160,6 +174,24 @@ func TestPetProfileWithoutInsurance(t *testing.T) {
 	}
 	if p.Insurance.IsSet() {
 		t.Errorf("insurance = %v, want it omitted", p.Insurance)
+	}
+}
+
+func TestPetProfileWithSchedulerDown(t *testing.T) {
+	b := &fakeBackends{schedulerDown: true}
+	res, err := newClient(t, b).GetPetProfile(context.Background(), api.GetPetProfileParams{PetId: 1})
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, ok := res.(*api.PetProfile)
+	if !ok {
+		t.Fatalf("got %T, want *api.PetProfile", res)
+	}
+	if len(p.Appointments) != 1 || p.Appointments[0].Reason != "vaccination" {
+		t.Errorf("appointments = %v, want the cached copy", p.Appointments)
+	}
+	if b.calls["CachedAppointments"] != 1 {
+		t.Errorf("CachedAppointments called %d times, want 1", b.calls["CachedAppointments"])
 	}
 }
 
