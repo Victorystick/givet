@@ -116,9 +116,11 @@ longer exists (`names=medicalRecord,balanceWarning,retiredPolicy`):
 - **Policies share nodes.** Both read `Staff`, and `medicalRecord` reads
   the same `Pet` as the profile. `balanceWarning` takes the owner's
   invoices as a `givet.Lazy`, since only reception is warned about them.
-- **Adding a policy** takes a provider in `graph.go`, a property in
-  `PetPolicies` in the spec, and an entry in `petPolicies`
-  (`policies.go`). `TestPetPoliciesTable` fails if the last two disagree.
+- **Adding a policy** takes a property in `PetPolicies` in the spec and a
+  provider in `graph.go`. `go generate` runs ogen, then
+  `internal/genpolicies`, which writes the table from names to response
+  fields (`policies_gen.go`) from the generated `api.PetPolicies`.
+  `NewServer` fails if a policy in the spec has no provider.
 
 **Tests.** `server_test.go` calls the API through the generated client,
 against fake backends. `providers_test.go` tests the providers that hold

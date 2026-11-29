@@ -3,6 +3,10 @@ package petclinic
 import (
 	"context"
 	"errors"
+	"fmt"
+	"maps"
+	"reflect"
+	"slices"
 
 	"github.com/victorystick/givet"
 	"github.com/victorystick/givet/examples/petclinic/api"
@@ -62,32 +66,45 @@ func balanceWarningPolicy(_ context.Context, in balanceWarningIn) (api.BalanceWa
 	return res, nil
 }
 
-// petPolicies maps each policy's name, as clients request it, to the field
-// of the response that it fills. TestPetPoliciesTable checks that it
-// covers every field of api.PetPolicies.
-var petPolicies = map[string]policyField{
-	"medicalRecord": policy(func(p *api.PetPolicies) *api.OptMedicalRecordPolicy {
-		return &p.MedicalRecord
-	}, api.NewOptMedicalRecordPolicy),
-	"balanceWarning": policy(func(p *api.PetPolicies) *api.OptBalanceWarningPolicy {
-		return &p.BalanceWarning
-	}, api.NewOptBalanceWarningPolicy),
+// A policyField is how a request for one policy fills its field of the
+// response. petPolicies, the table of them by name, is generated from the
+// spec into policies_gen.go.
+type policyField struct {
+	node reflect.Type // the policy's node, which needs a provider
+	// output returns the output that fills the field of p, and the
+	// output's target, to match it with the output's error.
+	output func(p *api.PetPolicies) (out givet.RunOption, target any)
 }
-
-// A policyField returns the output that fills one field of p, and that
-// output's target, to match it with the output's error.
-type policyField func(p *api.PetPolicies) (out givet.RunOption, target any)
 
 // policy makes a policyField for the field that field returns. The output
 // takes the policy's node, of type T, and wraps it in the field's Opt type
 // O, so that a policy left unset is omitted from the response.
 func policy[T, O any](field func(*api.PetPolicies) *O, wrap func(T) O) policyField {
-	return func(p *api.PetPolicies) (givet.RunOption, any) {
-		dst := field(p)
-		return givet.Out(dst, func(_ context.Context, in struct{ V T }) (O, error) {
-			return wrap(in.V), nil
-		}), dst
+	return policyField{
+		node: reflect.TypeFor[T](),
+		output: func(p *api.PetPolicies) (givet.RunOption, any) {
+			dst := field(p)
+			return givet.Out(dst, func(_ context.Context, in struct{ V T }) (O, error) {
+				return wrap(in.V), nil
+			}), dst
+		},
 	}
+}
+
+// checkPolicies reports policies in the spec that reg has no provider for.
+// Without this, a request for such a policy would fail as a whole.
+func checkPolicies(reg *givet.Registry) error {
+	provided := map[reflect.Type]bool{}
+	for _, n := range reg.Graph().Nodes {
+		provided[n.Type] = !n.Seed && !n.Missing
+	}
+	var errs []error
+	for _, name := range slices.Sorted(maps.Keys(petPolicies)) {
+		if t := petPolicies[name].node; !provided[t] {
+			errs = append(errs, fmt.Errorf("policy %q: %w for %v", name, givet.ErrNoProvider, t))
+		}
+	}
+	return errors.Join(errs...)
 }
 
 func (h *handler) GetPetPolicies(ctx context.Context, params api.GetPetPoliciesParams) (*api.PetPoliciesResponse, error) {
@@ -109,7 +126,7 @@ func (h *handler) GetPetPolicies(ctx context.Context, params api.GetPetPoliciesP
 			res.Unknown = append(res.Unknown, name)
 			continue
 		}
-		out, target := field(&res.Policies)
+		out, target := field.output(&res.Policies)
 		opts = append(opts, out)
 		names[target] = name
 	}

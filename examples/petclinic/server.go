@@ -29,6 +29,9 @@ func NewServer(b Backends, tel Telemetry, opts ...api.ServerOption) (*api.Server
 	if err := reg.Validate(); err != nil {
 		return nil, err
 	}
+	if err := checkPolicies(reg); err != nil {
+		return nil, err
+	}
 	h := &handler{
 		reg: reg,
 		instruments: givet.Instrumented(

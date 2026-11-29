@@ -66,15 +66,6 @@ func setPolicies(p *api.PetPolicies) map[string]bool {
 	return set
 }
 
-// TestPetPoliciesTable checks that every policy in the spec has an entry
-// in petPolicies, and that every entry is in the spec.
-func TestPetPoliciesTable(t *testing.T) {
-	inSpec := slices.Sorted(maps.Keys(setPolicies(&api.PetPolicies{})))
-	if !slices.Equal(inSpec, allPolicies) {
-		t.Errorf("the spec's policies are %v, but petPolicies has %v", inSpec, allPolicies)
-	}
-}
-
 // Every policy at once, for reception, who gets every node evaluated:
 // both policies share Staff, and the Lazy invoices are fetched. CI runs
 // tests with -race, so this test also catches a policy that modifies a
