@@ -126,6 +126,10 @@ func TestSpansAndMetrics(t *testing.T) {
 		for _, m := range sm.Metrics {
 			counts[m.Name] = map[string]uint64{}
 			for _, dp := range m.Data.(metricdata.Histogram[float64]).DataPoints {
+				// The buckets suit seconds, not the SDK's millisecond-sized defaults.
+				if len(dp.Bounds) == 0 || dp.Bounds[0] != 0.005 || dp.Bounds[len(dp.Bounds)-1] != 10 {
+					t.Errorf("%s: bounds = %v, want 0.005 ... 10 seconds", m.Name, dp.Bounds)
+				}
 				node, _ := dp.Attributes.Value(otelgivet.NodeKey)
 				out, _ := dp.Attributes.Value(otelgivet.OutcomeKey)
 				counts[m.Name][node.AsString()+"/"+out.AsString()] = dp.Count

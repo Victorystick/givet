@@ -69,6 +69,12 @@ func WithMeterProvider(mp metric.MeterProvider) Option {
 	}
 }
 
+// secondsBuckets are the default histogram boundaries, in seconds, from
+// OpenTelemetry's semantic conventions for HTTP durations. Without them, the
+// SDK's defaults (0, 5, 10, 25, ... 10000) assume milliseconds and would put
+// nearly every node in one bucket. An application's Views override them.
+var secondsBuckets = []float64{0.005, 0.01, 0.025, 0.05, 0.075, 0.1, 0.25, 0.5, 0.75, 1, 2.5, 5, 7.5, 10}
+
 type instrument struct {
 	tracer trace.Tracer
 	ran    metric.Float64Histogram
@@ -89,13 +95,15 @@ func New(opts ...Option) givet.Instrument {
 	meter := c.mp.Meter(ScopeName)
 	ran, err := meter.Float64Histogram("givet.node.duration",
 		metric.WithUnit("s"),
-		metric.WithDescription("Time a givet node spent in its provider."))
+		metric.WithDescription("Time a givet node spent in its provider."),
+		metric.WithExplicitBucketBoundaries(secondsBuckets...))
 	if err != nil {
 		otel.Handle(err)
 	}
 	waited, err := meter.Float64Histogram("givet.node.wait.duration",
 		metric.WithUnit("s"),
-		metric.WithDescription("Time a givet node spent waiting for its inputs."))
+		metric.WithDescription("Time a givet node spent waiting for its inputs."),
+		metric.WithExplicitBucketBoundaries(secondsBuckets...))
 	if err != nil {
 		otel.Handle(err)
 	}
