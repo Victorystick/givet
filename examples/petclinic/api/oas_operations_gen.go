@@ -7,5 +7,6 @@ type OperationName = string
 
 const (
 	GetOwnerProfileOperation OperationName = "GetOwnerProfile"
+	GetPetPoliciesOperation  OperationName = "GetPetPolicies"
 	GetPetProfileOperation   OperationName = "GetPetProfile"
 )

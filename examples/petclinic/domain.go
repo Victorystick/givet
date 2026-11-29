@@ -9,14 +9,17 @@ import (
 // Graph keys are domain types, not the generated API types. Each names one
 // concept in a request, so two values of the same shape get two types.
 type (
-	PetID   int64
-	OwnerID int64
+	PetID    int64
+	OwnerID  int64
+	StaffID  int64
+	ClinicID int64
 
 	Pet struct {
 		ID      PetID
 		Name    string
 		Species string
 		Owner   OwnerID
+		Clinic  ClinicID // where the pet is registered
 	}
 
 	// Owner is the owner a request asked for by ID.
@@ -54,6 +57,32 @@ type (
 		Provider string
 		Policy   string
 	}
+
+	// Staff is the clinic employee using the UI.
+	Staff struct {
+		ID     StaffID
+		Name   string
+		Role   Role
+		Clinic ClinicID // where they work
+	}
+
+	// OverdueInvoices are the unpaid, past-due invoices of the requested
+	// pet's owner.
+	OverdueInvoices []Invoice
+
+	Invoice struct {
+		AmountCents int64
+		Due         time.Time
+	}
+)
+
+// Role is a staff member's job, which decides what they may see and do.
+type Role string
+
+const (
+	Vet       Role = "vet"
+	Nurse     Role = "nurse"
+	Reception Role = "reception"
 )
 
 // ErrNotFound is returned by Backends for unknown IDs.
@@ -67,4 +96,6 @@ type Backends interface {
 	Appointments(context.Context, PetID) ([]Appointment, error)
 	CachedAppointments(context.Context, PetID) ([]Appointment, error)
 	Insurance(context.Context, PetID) (Insurance, error)
+	Staff(context.Context, StaffID) (Staff, error)
+	OverdueInvoices(context.Context, OwnerID) ([]Invoice, error)
 }

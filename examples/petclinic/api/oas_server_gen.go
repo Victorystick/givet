@@ -14,6 +14,13 @@ type Handler interface {
 	//
 	// GET /owners/{ownerId}
 	GetOwnerProfile(ctx context.Context, params GetOwnerProfileParams) (GetOwnerProfileRes, error)
+	// GetPetPolicies implements getPetPolicies operation.
+	//
+	// The client names the policies it wants. A requested name ends up in exactly one of the response's
+	// `policies`, `errors` or `unknown`.
+	//
+	// GET /pets/{petId}/policies
+	GetPetPolicies(ctx context.Context, params GetPetPoliciesParams) (*PetPoliciesResponse, error)
 	// GetPetProfile implements getPetProfile operation.
 	//
 	// A pet with its owner, upcoming appointments and insurance.

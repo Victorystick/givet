@@ -38,7 +38,6 @@ func TestPetProfileTrace(t *testing.T) {
 
 	// node -> the backend it calls ("" for nodes that call none)
 	nodes := map[string]string{
-		"petclinic.PetID":            "",
 		"petclinic.Pet":              "backend.Pet",
 		"petclinic.PetOwner":         "backend.Owner",
 		"petclinic.LiveAppointments": "backend.Appointments",

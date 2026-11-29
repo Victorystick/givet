@@ -46,9 +46,10 @@ func NewServer(b Backends, tel Telemetry, opts ...api.ServerOption) (*api.Server
 	return api.NewServer(h, opts...)
 }
 
-// handler implements the generated api.Handler. Each method seeds its
-// params, asks for its response, and maps the domain's not-found errors to
-// the API's 404 responses.
+// handler implements the generated api.Handler. Each profile method seeds
+// the ID from its params, asks for its response, and maps the domain's
+// not-found errors to the API's 404 responses. GetPetPolicies is in
+// policies.go.
 type handler struct {
 	reg         *givet.Registry
 	instruments givet.RunOption // for every run
@@ -57,7 +58,7 @@ type handler struct {
 var _ api.Handler = (*handler)(nil)
 
 func (h *handler) GetPetProfile(ctx context.Context, params api.GetPetProfileParams) (api.GetPetProfileRes, error) {
-	res, err := serve[api.GetPetProfileRes](ctx, h, params)
+	res, err := serve[api.GetPetProfileRes](ctx, h, givet.Seed(PetID(params.PetId)))
 	if errors.Is(err, ErrNotFound) {
 		return &api.Error{Message: "no such pet"}, nil
 	}
@@ -65,17 +66,16 @@ func (h *handler) GetPetProfile(ctx context.Context, params api.GetPetProfilePar
 }
 
 func (h *handler) GetOwnerProfile(ctx context.Context, params api.GetOwnerProfileParams) (api.GetOwnerProfileRes, error) {
-	res, err := serve[api.GetOwnerProfileRes](ctx, h, params)
+	res, err := serve[api.GetOwnerProfileRes](ctx, h, givet.Seed(OwnerID(params.OwnerId)))
 	if errors.Is(err, ErrNotFound) {
 		return &api.Error{Message: "no such owner"}, nil
 	}
 	return res, err
 }
 
-// serve runs h's graph with params as the seed and returns the value of
-// type R.
-func serve[R, P any](ctx context.Context, h *handler, params P) (R, error) {
+// serve runs h's graph with seed and returns the value of type R.
+func serve[R any](ctx context.Context, h *handler, seed givet.RunOption) (R, error) {
 	var res R
-	err := givet.Run(ctx, h.reg, h.instruments, givet.Seed(params), givet.Into(&res))
+	err := givet.Run(ctx, h.reg, h.instruments, seed, givet.Into(&res))
 	return res, err
 }

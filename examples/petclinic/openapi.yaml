@@ -23,6 +23,41 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
+  /pets/{petId}/policies:
+    get:
+      operationId: getPetPolicies
+      summary: What the staff member may see and do on a pet's page.
+      description: >
+        The client names the policies it wants. A requested name ends up in
+        exactly one of the response's `policies`, `errors` or `unknown`.
+      parameters:
+        - name: petId
+          in: path
+          required: true
+          schema: { type: integer, format: int64 }
+        - name: names
+          in: query
+          required: true
+          description: >
+            Comma-separated policy names. Names the server doesn't know are
+            listed in the response's `unknown` instead of failing the request.
+          style: form
+          explode: false
+          schema:
+            type: array
+            minItems: 1
+            items: { type: string, minLength: 1 }
+        - name: X-Staff-Id
+          in: header
+          required: true
+          description: The staff member using the UI. Stands in for authentication.
+          schema: { type: integer, format: int64 }
+      responses:
+        "200":
+          description: The requested policies that could be decided.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/PetPoliciesResponse" }
   /owners/{ownerId}:
     get:
       operationId: getOwnerProfile
@@ -91,6 +126,60 @@ components:
         pets:
           type: array
           items: { $ref: "#/components/schemas/Pet" }
+    PetPoliciesResponse:
+      type: object
+      required: [policies]
+      properties:
+        policies: { $ref: "#/components/schemas/PetPolicies" }
+        errors:
+          description: Requested policies that couldn't be decided, by name.
+          type: object
+          additionalProperties: { $ref: "#/components/schemas/PolicyError" }
+        unknown:
+          description: Requested names that aren't policies the server knows.
+          type: array
+          items: { type: string }
+    PetPolicies:
+      description: Each property is present only if it was requested and decided.
+      type: object
+      properties:
+        medicalRecord: { $ref: "#/components/schemas/MedicalRecordPolicy" }
+        balanceWarning: { $ref: "#/components/schemas/BalanceWarningPolicy" }
+    MedicalRecordPolicy:
+      description: Whether the staff member may open and edit the pet's medical record.
+      type: object
+      required: [view, edit]
+      properties:
+        view: { type: boolean }
+        edit: { type: boolean }
+    BalanceWarningPolicy:
+      description: >
+        Whether to warn the staff member that the pet's owner has overdue
+        invoices. Only reception handles billing, so only reception is warned.
+      type: object
+      required: [show]
+      properties:
+        show: { type: boolean }
+        amountDueCents:
+          description: The total overdue. Present when `show` is true.
+          type: integer
+          format: int64
+        overdueSince:
+          description: The due date of the oldest overdue invoice. Present when `show` is true.
+          type: string
+          format: date
+    PolicyError:
+      type: object
+      required: [code]
+      properties:
+        code:
+          description: >
+            One of not_found, timeout or internal. More may be added; treat a
+            code you don't know as internal.
+          type: string
+        message:
+          description: Safe to show to users. Never a raw internal error.
+          type: string
     Error:
       type: object
       required: [message]

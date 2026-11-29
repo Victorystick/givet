@@ -32,6 +32,47 @@ func (s *Appointment) SetReason(val string) {
 	s.Reason = val
 }
 
+// Whether to warn the staff member that the pet's owner has overdue invoices. Only reception handles
+// billing, so only reception is warned.
+// Ref: #/components/schemas/BalanceWarningPolicy
+type BalanceWarningPolicy struct {
+	Show bool `json:"show"`
+	// The total overdue. Present when `show` is true.
+	AmountDueCents OptInt64 `json:"amountDueCents"`
+	// The due date of the oldest overdue invoice. Present when `show` is true.
+	OverdueSince OptDate `json:"overdueSince"`
+}
+
+// GetShow returns the value of Show.
+func (s *BalanceWarningPolicy) GetShow() bool {
+	return s.Show
+}
+
+// GetAmountDueCents returns the value of AmountDueCents.
+func (s *BalanceWarningPolicy) GetAmountDueCents() OptInt64 {
+	return s.AmountDueCents
+}
+
+// GetOverdueSince returns the value of OverdueSince.
+func (s *BalanceWarningPolicy) GetOverdueSince() OptDate {
+	return s.OverdueSince
+}
+
+// SetShow sets the value of Show.
+func (s *BalanceWarningPolicy) SetShow(val bool) {
+	s.Show = val
+}
+
+// SetAmountDueCents sets the value of AmountDueCents.
+func (s *BalanceWarningPolicy) SetAmountDueCents(val OptInt64) {
+	s.AmountDueCents = val
+}
+
+// SetOverdueSince sets the value of OverdueSince.
+func (s *BalanceWarningPolicy) SetOverdueSince(val OptDate) {
+	s.OverdueSince = val
+}
+
 // Ref: #/components/schemas/Error
 type Error struct {
 	Message string `json:"message"`
@@ -76,6 +117,125 @@ func (s *Insurance) SetPolicy(val string) {
 	s.Policy = val
 }
 
+// Whether the staff member may open and edit the pet's medical record.
+// Ref: #/components/schemas/MedicalRecordPolicy
+type MedicalRecordPolicy struct {
+	View bool `json:"view"`
+	Edit bool `json:"edit"`
+}
+
+// GetView returns the value of View.
+func (s *MedicalRecordPolicy) GetView() bool {
+	return s.View
+}
+
+// GetEdit returns the value of Edit.
+func (s *MedicalRecordPolicy) GetEdit() bool {
+	return s.Edit
+}
+
+// SetView sets the value of View.
+func (s *MedicalRecordPolicy) SetView(val bool) {
+	s.View = val
+}
+
+// SetEdit sets the value of Edit.
+func (s *MedicalRecordPolicy) SetEdit(val bool) {
+	s.Edit = val
+}
+
+// NewOptBalanceWarningPolicy returns new OptBalanceWarningPolicy with value set to v.
+func NewOptBalanceWarningPolicy(v BalanceWarningPolicy) OptBalanceWarningPolicy {
+	return OptBalanceWarningPolicy{
+		Value: v,
+		Set:   true,
+	}
+}
+
+// OptBalanceWarningPolicy is optional BalanceWarningPolicy.
+type OptBalanceWarningPolicy struct {
+	Value BalanceWarningPolicy
+	Set   bool
+}
+
+// IsSet returns true if OptBalanceWarningPolicy was set.
+func (o OptBalanceWarningPolicy) IsSet() bool { return o.Set }
+
+// Reset unsets value.
+func (o *OptBalanceWarningPolicy) Reset() {
+	var v BalanceWarningPolicy
+	o.Value = v
+	o.Set = false
+}
+
+// SetTo sets value to v.
+func (o *OptBalanceWarningPolicy) SetTo(v BalanceWarningPolicy) {
+	o.Set = true
+	o.Value = v
+}
+
+// Get returns value and boolean that denotes whether value was set.
+func (o OptBalanceWarningPolicy) Get() (v BalanceWarningPolicy, ok bool) {
+	if !o.Set {
+		return v, false
+	}
+	return o.Value, true
+}
+
+// Or returns value if set, or given parameter if does not.
+func (o OptBalanceWarningPolicy) Or(d BalanceWarningPolicy) BalanceWarningPolicy {
+	if v, ok := o.Get(); ok {
+		return v
+	}
+	return d
+}
+
+// NewOptDate returns new OptDate with value set to v.
+func NewOptDate(v time.Time) OptDate {
+	return OptDate{
+		Value: v,
+		Set:   true,
+	}
+}
+
+// OptDate is optional time.Time.
+type OptDate struct {
+	Value time.Time
+	Set   bool
+}
+
+// IsSet returns true if OptDate was set.
+func (o OptDate) IsSet() bool { return o.Set }
+
+// Reset unsets value.
+func (o *OptDate) Reset() {
+	var v time.Time
+	o.Value = v
+	o.Set = false
+}
+
+// SetTo sets value to v.
+func (o *OptDate) SetTo(v time.Time) {
+	o.Set = true
+	o.Value = v
+}
+
+// Get returns value and boolean that denotes whether value was set.
+func (o OptDate) Get() (v time.Time, ok bool) {
+	if !o.Set {
+		return v, false
+	}
+	return o.Value, true
+}
+
+// Or returns value if set, or given parameter if does not.
+func (o OptDate) Or(d time.Time) time.Time {
+	if v, ok := o.Get(); ok {
+		return v
+	}
+	return d
+}
+
 // NewOptInsurance returns new OptInsurance with value set to v.
 func NewOptInsurance(v Insurance) OptInsurance {
 	return OptInsurance{
@@ -116,6 +276,190 @@ func (o OptInsurance) Get() (v Insurance, ok bool) {
 
 // Or returns value if set, or given parameter if does not.
 func (o OptInsurance) Or(d Insurance) Insurance {
+	if v, ok := o.Get(); ok {
+		return v
+	}
+	return d
+}
+
+// NewOptInt64 returns new OptInt64 with value set to v.
+func NewOptInt64(v int64) OptInt64 {
+	return OptInt64{
+		Value: v,
+		Set:   true,
+	}
+}
+
+// OptInt64 is optional int64.
+type OptInt64 struct {
+	Value int64
+	Set   bool
+}
+
+// IsSet returns true if OptInt64 was set.
+func (o OptInt64) IsSet() bool { return o.Set }
+
+// Reset unsets value.
+func (o *OptInt64) Reset() {
+	var v int64
+	o.Value = v
+	o.Set = false
+}
+
+// SetTo sets value to v.
+func (o *OptInt64) SetTo(v int64) {
+	o.Set = true
+	o.Value = v
+}
+
+// Get returns value and boolean that denotes whether value was set.
+func (o OptInt64) Get() (v int64, ok bool) {
+	if !o.Set {
+		return v, false
+	}
+	return o.Value, true
+}
+
+// Or returns value if set, or given parameter if does not.
+func (o OptInt64) Or(d int64) int64 {
+	if v, ok := o.Get(); ok {
+		return v
+	}
+	return d
+}
+
+// NewOptMedicalRecordPolicy returns new OptMedicalRecordPolicy with value set to v.
+func NewOptMedicalRecordPolicy(v MedicalRecordPolicy) OptMedicalRecordPolicy {
+	return OptMedicalRecordPolicy{
+		Value: v,
+		Set:   true,
+	}
+}
+
+// OptMedicalRecordPolicy is optional MedicalRecordPolicy.
+type OptMedicalRecordPolicy struct {
+	Value MedicalRecordPolicy
+	Set   bool
+}
+
+// IsSet returns true if OptMedicalRecordPolicy was set.
+func (o OptMedicalRecordPolicy) IsSet() bool { return o.Set }
+
+// Reset unsets value.
+func (o *OptMedicalRecordPolicy) Reset() {
+	var v MedicalRecordPolicy
+	o.Value = v
+	o.Set = false
+}
+
+// SetTo sets value to v.
+func (o *OptMedicalRecordPolicy) SetTo(v MedicalRecordPolicy) {
+	o.Set = true
+	o.Value = v
+}
+
+// Get returns value and boolean that denotes whether value was set.
+func (o OptMedicalRecordPolicy) Get() (v MedicalRecordPolicy, ok bool) {
+	if !o.Set {
+		return v, false
+	}
+	return o.Value, true
+}
+
+// Or returns value if set, or given parameter if does not.
+func (o OptMedicalRecordPolicy) Or(d MedicalRecordPolicy) MedicalRecordPolicy {
+	if v, ok := o.Get(); ok {
+		return v
+	}
+	return d
+}
+
+// NewOptPetPoliciesResponseErrors returns new OptPetPoliciesResponseErrors with value set to v.
+func NewOptPetPoliciesResponseErrors(v PetPoliciesResponseErrors) OptPetPoliciesResponseErrors {
+	return OptPetPoliciesResponseErrors{
+		Value: v,
+		Set:   true,
+	}
+}
+
+// OptPetPoliciesResponseErrors is optional PetPoliciesResponseErrors.
+type OptPetPoliciesResponseErrors struct {
+	Value PetPoliciesResponseErrors
+	Set   bool
+}
+
+// IsSet returns true if OptPetPoliciesResponseErrors was set.
+func (o OptPetPoliciesResponseErrors) IsSet() bool { return o.Set }
+
+// Reset unsets value.
+func (o *OptPetPoliciesResponseErrors) Reset() {
+	var v PetPoliciesResponseErrors
+	o.Value = v
+	o.Set = false
+}
+
+// SetTo sets value to v.
+func (o *OptPetPoliciesResponseErrors) SetTo(v PetPoliciesResponseErrors) {
+	o.Set = true
+	o.Value = v
+}
+
+// Get returns value and boolean that denotes whether value was set.
+func (o OptPetPoliciesResponseErrors) Get() (v PetPoliciesResponseErrors, ok bool) {
+	if !o.Set {
+		return v, false
+	}
+	return o.Value, true
+}
+
+// Or returns value if set, or given parameter if does not.
+func (o OptPetPoliciesResponseErrors) Or(d PetPoliciesResponseErrors) PetPoliciesResponseErrors {
+	if v, ok := o.Get(); ok {
+		return v
+	}
+	return d
+}
+
+// NewOptString returns new OptString with value set to v.
+func NewOptString(v string) OptString {
+	return OptString{
+		Value: v,
+		Set:   true,
+	}
+}
+
+// OptString is optional string.
+type OptString struct {
+	Value string
+	Set   bool
+}
+
+// IsSet returns true if OptString was set.
+func (o OptString) IsSet() bool { return o.Set }
+
+// Reset unsets value.
+func (o *OptString) Reset() {
+	var v string
+	o.Value = v
+	o.Set = false
+}
+
+// SetTo sets value to v.
+func (o *OptString) SetTo(v string) {
+	o.Set = true
+	o.Value = v
+}
+
+// Get returns value and boolean that denotes whether value was set.
+func (o OptString) Get() (v string, ok bool) {
+	if !o.Set {
+		return v, false
+	}
+	return o.Value, true
+}
+
+// Or returns value if set, or given parameter if does not.
+func (o OptString) Or(d string) string {
 	if v, ok := o.Get(); ok {
 		return v
 	}
@@ -213,6 +557,84 @@ func (s *Pet) SetSpecies(val string) {
 	s.Species = val
 }
 
+// Each property is present only if it was requested and decided.
+// Ref: #/components/schemas/PetPolicies
+type PetPolicies struct {
+	MedicalRecord  OptMedicalRecordPolicy  `json:"medicalRecord"`
+	BalanceWarning OptBalanceWarningPolicy `json:"balanceWarning"`
+}
+
+// GetMedicalRecord returns the value of MedicalRecord.
+func (s *PetPolicies) GetMedicalRecord() OptMedicalRecordPolicy {
+	return s.MedicalRecord
+}
+
+// GetBalanceWarning returns the value of BalanceWarning.
+func (s *PetPolicies) GetBalanceWarning() OptBalanceWarningPolicy {
+	return s.BalanceWarning
+}
+
+// SetMedicalRecord sets the value of MedicalRecord.
+func (s *PetPolicies) SetMedicalRecord(val OptMedicalRecordPolicy) {
+	s.MedicalRecord = val
+}
+
+// SetBalanceWarning sets the value of BalanceWarning.
+func (s *PetPolicies) SetBalanceWarning(val OptBalanceWarningPolicy) {
+	s.BalanceWarning = val
+}
+
+// Ref: #/components/schemas/PetPoliciesResponse
+type PetPoliciesResponse struct {
+	Policies PetPolicies `json:"policies"`
+	// Requested policies that couldn't be decided, by name.
+	Errors OptPetPoliciesResponseErrors `json:"errors"`
+	// Requested names that aren't policies the server knows.
+	Unknown []string `json:"unknown"`
+}
+
+// GetPolicies returns the value of Policies.
+func (s *PetPoliciesResponse) GetPolicies() PetPolicies {
+	return s.Policies
+}
+
+// GetErrors returns the value of Errors.
+func (s *PetPoliciesResponse) GetErrors() OptPetPoliciesResponseErrors {
+	return s.Errors
+}
+
+// GetUnknown returns the value of Unknown.
+func (s *PetPoliciesResponse) GetUnknown() []string {
+	return s.Unknown
+}
+
+// SetPolicies sets the value of Policies.
+func (s *PetPoliciesResponse) SetPolicies(val PetPolicies) {
+	s.Policies = val
+}
+
+// SetErrors sets the value of Errors.
+func (s *PetPoliciesResponse) SetErrors(val OptPetPoliciesResponseErrors) {
+	s.Errors = val
+}
+
+// SetUnknown sets the value of Unknown.
+func (s *PetPoliciesResponse) SetUnknown(val []string) {
+	s.Unknown = val
+}
+
+// Requested policies that couldn't be decided, by name.
+type PetPoliciesResponseErrors map[string]PolicyError
+
+func (s *PetPoliciesResponseErrors) init() PetPoliciesResponseErrors {
+	m := *s
+	if m == nil {
+		m = map[string]PolicyError{}
+		*s = m
+	}
+	return m
+}
+
 // Ref: #/components/schemas/PetProfile
 type PetProfile struct {
 	Pet          Pet           `json:"pet"`
@@ -263,3 +685,31 @@ func (s *PetProfile) SetInsurance(val OptInsurance) {
 }
 
 func (*PetProfile) getPetProfileRes() {}
+
+// Ref: #/components/schemas/PolicyError
+type PolicyError struct {
+	// One of not_found, timeout or internal. More may be added; treat a code you don't know as internal.
+	Code string `json:"code"`
+	// Safe to show to users. Never a raw internal error.
+	Message OptString `json:"message"`
+}
+
+// GetCode returns the value of Code.
+func (s *PolicyError) GetCode() string {
+	return s.Code
+}
+
+// GetMessage returns the value of Message.
+func (s *PolicyError) GetMessage() OptString {
+	return s.Message
+}
+
+// SetCode sets the value of Code.
+func (s *PolicyError) SetCode(val string) {
+	s.Code = val
+}
+
+// SetMessage sets the value of Message.
+func (s *PolicyError) SetMessage(val OptString) {
+	s.Message = val
+}
