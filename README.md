@@ -4,7 +4,9 @@
 
 *Givet* is Swedish for "given" or "of course": your dependencies are simply given.
 
-An exploration of a per-request, typed dependency-injection graph for Go.
+A per-request, typed dependency-injection graph for Go. givet needs Go 1.24
+or later and has no dependencies. Until v1.0, minor releases may change the
+API; each release's notes list what changed.
 
 A registry of **providers**, built once at startup, describes how to produce
 values. Each value is identified only by its Go type. Every request then calls
@@ -271,6 +273,7 @@ Two instruments come with givet:
   the span in `Run`'s context, and the histograms `givet.node.duration` and
   `givet.node.wait.duration` with the node's name and outcome as
   attributes. A skipped node gets a zero-length span with an error status.
+  It needs Go 1.26, as current OpenTelemetry releases do.
 - **`givet.ProfileLabels()`** sets the pprof label `givet.node` while a
   provider runs. Every node runs on the same few givet functions, so a CPU
   profile can't otherwise tell them apart; with the label, `go tool pprof
@@ -318,6 +321,10 @@ next to real I/O.
   fetches per request.
 
 ## Open questions
+
+- **Methods instead of functions.** Go 1.27 allows methods with type
+  parameters, so `reg.Provide(f)` could replace `givet.Provide(reg, f)`.
+  givet keeps the functions to support Go versions before 1.27.
 
 - **Reflection vs. per-type setters.** Filling inputs with `reflect.Value.Set`
   requires exported field names. A per-type setter written by `Provide[R]`
