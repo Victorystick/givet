@@ -3,6 +3,7 @@
 package api
 
 import (
+	"fmt"
 	"net/http"
 	"net/url"
 
@@ -73,6 +74,217 @@ func decodeGetOwnerProfileParams(args [1]string, argsEscaped bool, r *http.Reque
 		return params, &ogenerrors.DecodeParamError{
 			Name: "ownerId",
 			In:   "path",
+			Err:  err,
+		}
+	}
+	return params, nil
+}
+
+// GetPetPoliciesParams is parameters of getPetPolicies operation.
+type GetPetPoliciesParams struct {
+	PetId int64
+	// Comma-separated policy names. Names the server doesn't know are listed in the response's `unknown`
+	// instead of failing the request.
+	Names []string `json:",omitempty"`
+	// The staff member using the UI. Stands in for authentication.
+	XStaffID int64
+}
+
+func unpackGetPetPoliciesParams(packed middleware.Parameters) (params GetPetPoliciesParams) {
+	{
+		key := middleware.ParameterKey{
+			Name: "petId",
+			In:   "path",
+		}
+		params.PetId = packed[key].(int64)
+	}
+	{
+		key := middleware.ParameterKey{
+			Name: "names",
+			In:   "query",
+		}
+		params.Names = packed[key].([]string)
+	}
+	{
+		key := middleware.ParameterKey{
+			Name: "X-Staff-Id",
+			In:   "header",
+		}
+		params.XStaffID = packed[key].(int64)
+	}
+	return params
+}
+
+func decodeGetPetPoliciesParams(args [1]string, argsEscaped bool, r *http.Request) (params GetPetPoliciesParams, _ error) {
+	q := uri.NewQueryDecoder(r.URL.Query())
+	h := uri.NewHeaderDecoder(r.Header)
+	// Decode path: petId.
+	if err := func() error {
+		param := args[0]
+		if argsEscaped {
+			unescaped, err := url.PathUnescape(args[0])
+			if err != nil {
+				return errors.Wrap(err, "unescape path")
+			}
+			param = unescaped
+		}
+		if len(param) > 0 {
+			d := uri.NewPathDecoder(uri.PathDecoderConfig{
+				Param:   "petId",
+				Value:   param,
+				Style:   uri.PathStyleSimple,
+				Explode: false,
+			})
+
+			if err := func() error {
+				val, err := d.DecodeValue()
+				if err != nil {
+					return err
+				}
+
+				c, err := conv.ToInt64(val)
+				if err != nil {
+					return err
+				}
+
+				params.PetId = c
+				return nil
+			}(); err != nil {
+				return err
+			}
+		} else {
+			return validate.ErrFieldRequired
+		}
+		return nil
+	}(); err != nil {
+		return params, &ogenerrors.DecodeParamError{
+			Name: "petId",
+			In:   "path",
+			Err:  err,
+		}
+	}
+	// Decode query: names.
+	if err := func() error {
+		cfg := uri.QueryParameterDecodingConfig{
+			Name:    "names",
+			Style:   uri.QueryStyleForm,
+			Explode: false,
+		}
+
+		if err := q.HasParam(cfg); err == nil {
+			if err := q.DecodeParam(cfg, func(d uri.Decoder) error {
+				params.Names = nil
+				return d.DecodeArray(func(d uri.Decoder) error {
+					var paramsDotNamesVal string
+					if err := func() error {
+						val, err := d.DecodeValue()
+						if err != nil {
+							return err
+						}
+
+						c, err := conv.ToString(val)
+						if err != nil {
+							return err
+						}
+
+						paramsDotNamesVal = c
+						return nil
+					}(); err != nil {
+						return err
+					}
+					params.Names = append(params.Names, paramsDotNamesVal)
+					return nil
+				})
+			}); err != nil {
+				return err
+			}
+			if err := func() error {
+				if params.Names == nil {
+					return errors.New("nil is invalid value")
+				}
+				if err := (validate.Array{
+					MinLength:    1,
+					MinLengthSet: true,
+					MaxLength:    0,
+					MaxLengthSet: false,
+				}).ValidateLength(len(params.Names)); err != nil {
+					return errors.Wrap(err, "array")
+				}
+				var failures []validate.FieldError
+				for i, elem := range params.Names {
+					if err := func() error {
+						if err := (validate.String{
+							MinLength:     1,
+							MinLengthSet:  true,
+							MaxLength:     0,
+							MaxLengthSet:  false,
+							Email:         false,
+							Hostname:      false,
+							Regex:         nil,
+							MinNumeric:    0,
+							MinNumericSet: false,
+							MaxNumeric:    0,
+							MaxNumericSet: false,
+						}).Validate(string(elem)); err != nil {
+							return errors.Wrap(err, "string")
+						}
+						return nil
+					}(); err != nil {
+						failures = append(failures, validate.FieldError{
+							Name:  fmt.Sprintf("[%d]", i),
+							Error: err,
+						})
+					}
+				}
+				if len(failures) > 0 {
+					return &validate.Error{Fields: failures}
+				}
+				return nil
+			}(); err != nil {
+				return err
+			}
+		} else {
+			return err
+		}
+		return nil
+	}(); err != nil {
+		return params, &ogenerrors.DecodeParamError{
+			Name: "names",
+			In:   "query",
+			Err:  err,
+		}
+	}
+	// Decode header: X-Staff-Id.
+	if err := func() error {
+		cfg := uri.HeaderParameterDecodingConfig{
+			Name:    "X-Staff-Id",
+			Explode: false,
+		}
+		if err := h.HasParam(cfg); err == nil {
+			if err := h.DecodeParam(cfg, func(d uri.Decoder) error {
+				val, err := d.DecodeValue()
+				if err != nil {
+					return err
+				}
+
+				c, err := conv.ToInt64(val)
+				if err != nil {
+					return err
+				}
+
+				params.XStaffID = c
+				return nil
+			}); err != nil {
+				return err
+			}
+		} else {
+			return err
+		}
+		return nil
+	}(); err != nil {
+		return params, &ogenerrors.DecodeParamError{
+			Name: "X-Staff-Id",
+			In:   "header",
 			Err:  err,
 		}
 	}

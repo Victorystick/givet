@@ -18,6 +18,7 @@ import (
 type fakeBackends struct {
 	insurerDown   bool
 	schedulerDown bool
+	billingDown   bool
 
 	mu       sync.Mutex
 	calls    map[string]int
@@ -27,11 +28,20 @@ type fakeBackends struct {
 
 var (
 	day      = func(d int) time.Time { return time.Date(2026, 12, d, 0, 0, 0, 0, time.UTC) }
-	pets     = map[PetID]Pet{1: {1, "Rex", "dog", 10}, 2: {2, "Tom", "cat", 10}, 3: {3, "Stray", "cat", 99}}
+	pets     = map[PetID]Pet{1: {1, "Rex", "dog", 10, 1}, 2: {2, "Tom", "cat", 10, 1}, 3: {3, "Stray", "cat", 99, 1}}
 	owners   = map[OwnerID]Owner{10: {10, "Ada"}}
 	schedule = map[PetID][]Appointment{1: {{day(3), "vaccination"}, {day(17), "check-up"}}}
 	// The cache is a sync behind: it hasn't seen the check-up yet.
 	cachedSchedule = map[PetID][]Appointment{1: {{day(3), "vaccination"}}}
+
+	staff = map[StaffID]Staff{
+		100: {100, "Dr. Lind", Vet, 1},
+		101: {101, "Dr. Berg", Vet, 2}, // at another clinic than the pets
+		102: {102, "Sam", Nurse, 1},
+		103: {103, "Kim", Reception, 1},
+	}
+	octDay  = func(d int) time.Time { return time.Date(2026, 10, d, 0, 0, 0, 0, time.UTC) }
+	overdue = map[OwnerID][]Invoice{10: {{2000, octDay(30)}, {4500, octDay(15)}}}
 )
 
 // enter records a call to the backend name. Like an instrumented client,
@@ -102,6 +112,22 @@ func (f *fakeBackends) Insurance(ctx context.Context, id PetID) (Insurance, erro
 		return Insurance{}, errors.New("insurer unavailable")
 	}
 	return Insurance{Provider: "PetSure", Policy: "P-1"}, nil
+}
+
+func (f *fakeBackends) Staff(ctx context.Context, id StaffID) (Staff, error) {
+	defer f.enter(ctx, "Staff")()
+	if s, ok := staff[id]; ok {
+		return s, nil
+	}
+	return Staff{}, ErrNotFound
+}
+
+func (f *fakeBackends) OverdueInvoices(ctx context.Context, id OwnerID) ([]Invoice, error) {
+	defer f.enter(ctx, "OverdueInvoices")()
+	if f.billingDown {
+		return nil, errors.New("billing service unavailable")
+	}
+	return overdue[id], nil
 }
 
 // newClient serves the API over HTTP and returns the generated client.

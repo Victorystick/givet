@@ -71,24 +71,42 @@ func TestGraph(t *testing.T) {
 func TestGraphMermaid(t *testing.T) {
 	got := graphRegistry().Graph().Mermaid()
 	want := `flowchart LR
-    n0["givet.gAvatar"]
-    n1["givet.gFlags"]
-    n2["givet.gMissing (missing)"]:::missing
-    n3["givet.gOther"]
-    n4["givet.gPage"]
-    n5(["givet.gSession"]):::seed
-    n6["givet.gUser"]
-    n6 --> n0
-    n2 --> n3
-    n0 -->|try| n4
-    n1 -.->|lazy| n4
-    n6 --> n4
-    n5 --> n6
+    givet_gAvatar["givet.gAvatar"]
+    givet_gFlags["givet.gFlags"]
+    givet_gMissing["givet.gMissing (missing)"]:::missing
+    givet_gOther["givet.gOther"]
+    givet_gPage["givet.gPage"]
+    givet_gSession(["givet.gSession"]):::seed
+    givet_gUser["givet.gUser"]
+    givet_gUser --> givet_gAvatar
+    givet_gMissing --> givet_gOther
+    givet_gAvatar -->|try| givet_gPage
+    givet_gFlags -.->|lazy| givet_gPage
+    givet_gUser --> givet_gPage
+    givet_gSession --> givet_gUser
     classDef seed stroke-dasharray: 4 2
     classDef missing stroke:#d33,stroke-width:2px
 `
 	if got != want {
 		t.Errorf("got:\n%s\nwant:\n%s", got, want)
+	}
+}
+
+// Node IDs come from names, made unique when two names differ only in
+// punctuation, so adding a node doesn't renumber the others.
+func TestMermaidIDs(t *testing.T) {
+	ids := mermaidIDs([]GraphNode{
+		{Name: "a.B", Type: reflect.TypeFor[int]()},
+		{Name: "a_B", Type: reflect.TypeFor[string]()},
+		{Name: "[]a.B", Type: reflect.TypeFor[bool]()},
+	})
+	want := map[reflect.Type]string{
+		reflect.TypeFor[int]():    "a_B",
+		reflect.TypeFor[string](): "a_B_2",
+		reflect.TypeFor[bool]():   "__a_B",
+	}
+	if !reflect.DeepEqual(ids, want) {
+		t.Errorf("ids = %v, want %v", ids, want)
 	}
 }
 

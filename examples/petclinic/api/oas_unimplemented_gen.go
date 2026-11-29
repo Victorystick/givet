@@ -22,6 +22,16 @@ func (UnimplementedHandler) GetOwnerProfile(ctx context.Context, params GetOwner
 	return r, ht.ErrNotImplemented
 }
 
+// GetPetPolicies implements getPetPolicies operation.
+//
+// The client names the policies it wants. A requested name ends up in exactly one of the response's
+// `policies`, `errors` or `unknown`.
+//
+// GET /pets/{petId}/policies
+func (UnimplementedHandler) GetPetPolicies(ctx context.Context, params GetPetPoliciesParams) (r *PetPoliciesResponse, _ error) {
+	return r, ht.ErrNotImplemented
+}
+
 // GetPetProfile implements getPetProfile operation.
 //
 // A pet with its owner, upcoming appointments and insurance.

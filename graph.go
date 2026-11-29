@@ -163,10 +163,9 @@ func (g Graph) Subgraph(roots ...reflect.Type) Graph {
 func (g Graph) Mermaid() string {
 	var b strings.Builder
 	b.WriteString("flowchart LR\n")
-	ids := map[reflect.Type]string{}
-	for i, n := range g.Nodes {
-		id := fmt.Sprintf("n%d", i)
-		ids[n.Type] = id
+	ids := mermaidIDs(g.Nodes)
+	for _, n := range g.Nodes {
+		id := ids[n.Type]
 		label := mermaidLabel(n.Name)
 		switch {
 		case n.Seed:
@@ -194,6 +193,29 @@ func (g Graph) Mermaid() string {
 	b.WriteString("    classDef seed stroke-dasharray: 4 2\n")
 	b.WriteString("    classDef missing stroke:#d33,stroke-width:2px\n")
 	return b.String()
+}
+
+// mermaidIDs gives each node an ID made from its name, rather than its
+// position, so that adding a node to a graph doesn't renumber the others
+// and diffs of a rendered diagram stay small.
+func mermaidIDs(nodes []GraphNode) map[reflect.Type]string {
+	ids := map[reflect.Type]string{}
+	used := map[string]bool{}
+	for _, n := range nodes {
+		base := strings.Map(func(r rune) rune {
+			if r == '_' || 'a' <= r && r <= 'z' || 'A' <= r && r <= 'Z' || '0' <= r && r <= '9' {
+				return r
+			}
+			return '_'
+		}, n.Name)
+		id := base
+		for i := 2; used[id]; i++ {
+			id = fmt.Sprintf("%s_%d", base, i) // names that differ only in punctuation
+		}
+		used[id] = true
+		ids[n.Type] = id
+	}
+	return ids
 }
 
 // mermaidLabel quotes s as a Mermaid node label. Quoting lets type names

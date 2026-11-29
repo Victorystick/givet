@@ -34,6 +34,13 @@ type Invoker interface {
 	//
 	// GET /owners/{ownerId}
 	GetOwnerProfile(ctx context.Context, params GetOwnerProfileParams) (GetOwnerProfileRes, error)
+	// GetPetPolicies invokes getPetPolicies operation.
+	//
+	// The client names the policies it wants. A requested name ends up in exactly one of the response's
+	// `policies`, `errors` or `unknown`.
+	//
+	// GET /pets/{petId}/policies
+	GetPetPolicies(ctx context.Context, params GetPetPoliciesParams) (*PetPoliciesResponse, error)
 	// GetPetProfile invokes getPetProfile operation.
 	//
 	// A pet with its owner, upcoming appointments and insurance.
@@ -172,6 +179,147 @@ func (c *Client) sendGetOwnerProfile(ctx context.Context, params GetOwnerProfile
 
 	stage = "DecodeResponse"
 	result, err := decodeGetOwnerProfileResponse(resp)
+	if err != nil {
+		return res, errors.Wrap(err, "decode response")
+	}
+
+	return result, nil
+}
+
+// GetPetPolicies invokes getPetPolicies operation.
+//
+// The client names the policies it wants. A requested name ends up in exactly one of the response's
+// `policies`, `errors` or `unknown`.
+//
+// GET /pets/{petId}/policies
+func (c *Client) GetPetPolicies(ctx context.Context, params GetPetPoliciesParams) (*PetPoliciesResponse, error) {
+	res, err := c.sendGetPetPolicies(ctx, params)
+	return res, err
+}
+
+func (c *Client) sendGetPetPolicies(ctx context.Context, params GetPetPoliciesParams) (res *PetPoliciesResponse, err error) {
+	otelAttrs := []attribute.KeyValue{
+		otelogen.OperationID("getPetPolicies"),
+		semconv.HTTPRequestMethodKey.String("GET"),
+		semconv.URLTemplateKey.String("/pets/{petId}/policies"),
+	}
+	otelAttrs = append(otelAttrs, c.cfg.Attributes...)
+
+	// Run stopwatch.
+	startTime := time.Now()
+	defer func() {
+		// Use floating point division here for higher precision (instead of Millisecond method).
+		elapsedDuration := time.Since(startTime)
+		c.duration.Record(ctx, float64(elapsedDuration)/float64(time.Millisecond), metric.WithAttributes(otelAttrs...))
+	}()
+
+	// Increment request counter.
+	c.requests.Add(ctx, 1, metric.WithAttributes(otelAttrs...))
+
+	// Start a span for this request.
+	ctx, span := c.cfg.Tracer.Start(ctx, GetPetPoliciesOperation,
+		trace.WithAttributes(otelAttrs...),
+		clientSpanKind,
+	)
+	// Track stage for error reporting.
+	var stage string
+	defer func() {
+		if err != nil {
+			span.RecordError(err)
+			span.SetStatus(codes.Error, stage)
+			c.errors.Add(ctx, 1, metric.WithAttributes(otelAttrs...))
+		}
+		span.End()
+	}()
+
+	stage = "BuildURL"
+	u := uri.Clone(c.requestURL(ctx))
+	var pathParts [3]string
+	pathParts[0] = "/pets/"
+	{
+		// Encode "petId" parameter.
+		e := uri.NewPathEncoder(uri.PathEncoderConfig{
+			Param:   "petId",
+			Style:   uri.PathStyleSimple,
+			Explode: false,
+		})
+		if err := func() error {
+			return e.EncodeValue(conv.Int64ToString(params.PetId))
+		}(); err != nil {
+			return res, errors.Wrap(err, "encode path")
+		}
+		encoded, err := e.Result()
+		if err != nil {
+			return res, errors.Wrap(err, "encode path")
+		}
+		pathParts[1] = encoded
+	}
+	pathParts[2] = "/policies"
+	uri.AddPathParts(u, pathParts[:]...)
+
+	stage = "EncodeQueryParams"
+	q := uri.NewQueryEncoder()
+	{
+		// Encode "names" parameter.
+		cfg := uri.QueryParameterEncodingConfig{
+			Name:    "names",
+			Style:   uri.QueryStyleForm,
+			Explode: false,
+		}
+
+		if err := q.EncodeParam(cfg, func(e uri.Encoder) error {
+			return e.EncodeArray(func(e uri.Encoder) error {
+				for i, item := range params.Names {
+					if err := func() error {
+						return e.EncodeValue(conv.StringToString(item))
+					}(); err != nil {
+						return errors.Wrapf(err, "[%d]", i)
+					}
+				}
+				return nil
+			})
+		}); err != nil {
+			return res, errors.Wrap(err, "encode query")
+		}
+	}
+	u.RawQuery = q.Values().Encode()
+
+	stage = "EncodeRequest"
+	r, err := ht.NewRequest(ctx, "GET", u)
+	if err != nil {
+		return res, errors.Wrap(err, "create request")
+	}
+
+	stage = "EncodeHeaderParams"
+	h := uri.NewHeaderEncoder(r.Header)
+	{
+		cfg := uri.HeaderParameterEncodingConfig{
+			Name:    "X-Staff-Id",
+			Explode: false,
+		}
+		if err := h.EncodeParam(cfg, func(e uri.Encoder) error {
+			return e.EncodeValue(conv.Int64ToString(params.XStaffID))
+		}); err != nil {
+			return res, errors.Wrap(err, "encode header")
+		}
+	}
+
+	stage = "SendRequest"
+	resp, err := c.cfg.Client.Do(r)
+	if err != nil {
+		return res, errors.Wrap(err, "do request")
+	}
+	body := resp.Body
+	defer func() {
+		// Drain the body to EOF before closing, so the underlying
+		// connection can be reused by the Transport regardless of the
+		// response status code. See https://github.com/ogen-go/ogen/issues/1670.
+		_, _ = io.Copy(io.Discard, body)
+		_ = body.Close()
+	}()
+
+	stage = "DecodeResponse"
+	result, err := decodeGetPetPoliciesResponse(resp)
 	if err != nil {
 		return res, errors.Wrap(err, "decode response")
 	}

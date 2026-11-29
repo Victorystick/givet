@@ -9,21 +9,18 @@ import (
 )
 
 // NewRegistry describes every operation of the API as one graph. Each
-// operation seeds its own generated params type and asks for its own
-// generated response type; Run evaluates only what that response needs.
+// handler seeds the IDs its operation names and asks for its response;
+// Run evaluates only what that response needs.
 func NewRegistry(b Backends) *givet.Registry {
 	reg := givet.NewRegistry()
 
-	// Entry points: one declared seed per operation.
-	givet.DeclareSeed[api.GetPetProfileParams](reg)
-	givet.DeclareSeed[api.GetOwnerProfileParams](reg)
-
-	givet.Provide(reg, func(_ context.Context, in struct{ P api.GetPetProfileParams }) (PetID, error) {
-		return PetID(in.P.PetId), nil
-	})
-	givet.Provide(reg, func(_ context.Context, in struct{ P api.GetOwnerProfileParams }) (OwnerID, error) {
-		return OwnerID(in.P.OwnerId), nil
-	})
+	// Entry points: the IDs that requests name. They're seeded as domain
+	// types rather than through each operation's params type, because a
+	// type has a single provider: GET /pets/{id} and GET
+	// /pets/{id}/policies must get their PetID the same way.
+	givet.DeclareSeed[PetID](reg)
+	givet.DeclareSeed[OwnerID](reg)
+	givet.DeclareSeed[StaffID](reg)
 
 	// Domain nodes. Pet, LiveAppointments and Insurance depend only on
 	// PetID, so they're fetched in parallel; PetOwner waits for Pet.
@@ -50,6 +47,12 @@ func NewRegistry(b Backends) *givet.Registry {
 	givet.Provide(reg, func(ctx context.Context, in struct{ ID PetID }) (Insurance, error) {
 		return b.Insurance(ctx, in.ID)
 	})
+	givet.Provide(reg, func(ctx context.Context, in struct{ ID StaffID }) (Staff, error) {
+		return b.Staff(ctx, in.ID)
+	})
+	givet.Provide(reg, func(ctx context.Context, in struct{ P Pet }) (OverdueInvoices, error) {
+		return b.OverdueInvoices(ctx, in.P.Owner)
+	})
 	givet.Provide(reg, func(ctx context.Context, in struct{ ID OwnerID }) (Owner, error) {
 		return b.Owner(ctx, in.ID)
 	})
@@ -69,6 +72,12 @@ func NewRegistry(b Backends) *givet.Registry {
 		}
 		return res, nil
 	})
+
+	// Policies for GET /pets/{id}/policies, keyed by their generated
+	// types: one Provide per policy in the spec, generated into
+	// policies_gen.go. The handler asks for those that the request names;
+	// see policies.go.
+	providePolicies(reg)
 
 	return reg
 }
