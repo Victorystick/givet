@@ -15,7 +15,7 @@ import (
 //
 // Each policy is a property of PetPolicies in the spec, and a function
 // named after it in a file of its own: the policy medicalRecord is
-// medicalRecordPolicy, in policy_medical_record.go. go generate writes the
+// medicalRecordPolicy, in medical_record_policy.go. go generate writes the
 // rest into policies_gen.go: the table from names to response fields, and
 // the Provide call for each function. A policy function takes only nodes,
 // never backends; data that a policy needs and no node provides is a new

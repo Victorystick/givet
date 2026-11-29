@@ -119,7 +119,7 @@ longer exists (`names=medicalRecord,balanceWarning,retiredPolicy`):
 - **Adding a policy** takes a property in `PetPolicies` in the spec, its
   schema, and a function named after it in a file of its own:
   `vaccinationReminder` is `vaccinationReminderPolicy` in
-  `policy_vaccination_reminder.go`. Then run `go generate`: it runs ogen,
+  `vaccination_reminder_policy.go`. Then run `go generate`: it runs ogen,
   then `internal/genpolicies`, which writes the table from names to
   response fields and a `Provide` for each function into `policies_gen.go`,
   and then refreshes the graph below. Removing a policy is deleting the
