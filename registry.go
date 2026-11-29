@@ -15,6 +15,11 @@
 // Run evaluates the nodes needed by a set of outputs, each at most once and
 // each in its own goroutine, starting every node as soon as its inputs are
 // ready. Nodes with no inputs (In = struct{}) start immediately.
+//
+// A provider is a plain function, so a unit test can call it directly, with
+// NewTry and NewLazy standing in for Try and Lazy inputs. Instrumented adds
+// tracing, metrics or profiling labels to the nodes of a run, and
+// Registry.Graph describes a registry, for example as a Mermaid diagram.
 package givet
 
 import (

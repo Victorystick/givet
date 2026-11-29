@@ -8,6 +8,10 @@ A per-request, typed dependency-injection graph for Go. givet needs Go 1.24
 or later and has no dependencies. Until v1.0, minor releases may change the
 API; each release's notes list what changed.
 
+```sh
+go get github.com/victorystick/givet
+```
+
 A registry of **providers**, built once at startup, describes how to produce
 values. Each value is identified only by its Go type. Every request then calls
 `Run` with **seeds** (values the request supplies) and **outputs** (where to
@@ -78,7 +82,8 @@ See `example_test.go` for a complete HTTP handler, and
   `Lazy[T]` makes a dependency conditional: it's fetched only if the node
   calls `Get`. `Try[T]` makes it optional without giving up overlap: the
   node is called once it has finished, and `Get` returns its value or error
-  without blocking. `NewTry(v, err)` builds one for unit tests.
+  without blocking. `NewTry` and `NewLazy` build them for unit tests; see
+  [Testing](#testing).
 - **Scheduling.** `Run` follows the non-lazy edges back from the outputs and
   starts every needed node right away. Each node waits on its own inputs, so
   independent work overlaps automatically. To overlap an extra piece of I/O,
@@ -87,7 +92,8 @@ See `example_test.go` for a complete HTTP handler, and
   fails with a `*DepError` that wraps the cause, so `errors.Is` and `errors.As`
   work through chains. `Run` returns `errors.Join` of a `*OutputError` per
   failed output; outputs that succeeded keep their values. Panics are recovered
-  into `*PanicError`.
+  into a `*PanicError`, whose message is one line and whose `Stack` field holds
+  the stack trace.
 - **Seeds.** `DeclareSeed[T]` marks T as a value every request supplies with
   `Seed` (a session, headers) instead of a provider. A run needs a seed only
   if one of its outputs depends on it, so a test can run part of the graph
@@ -304,10 +310,11 @@ README, with a test that fails when the diagram is out of date.
 
 ## Performance
 
-`BenchmarkRun` (about 20 trivial nodes, 10 outputs) takes about 24 µs and 155
-allocations per run on a 2-core Xeon, which is roughly 1 µs per node. Most of
-that is a goroutine and a channel per node, not reflection. That is negligible
-next to real I/O.
+`BenchmarkRun` (about 20 trivial nodes, 10 outputs) takes 25–50 µs and 155
+allocations per run on small cloud and CI machines, which is roughly 1–2 µs
+per node. Most of that is a goroutine and a channel per node, not
+reflection. That is negligible next to real I/O. Run
+`go test -bench . -benchmem` to measure it on your own hardware.
 
 ## Prior art
 
@@ -325,7 +332,6 @@ next to real I/O.
 - **Methods instead of functions.** Go 1.27 allows methods with type
   parameters, so `reg.Provide(f)` could replace `givet.Provide(reg, f)`.
   givet keeps the functions to support Go versions before 1.27.
-
 - **Reflection vs. per-type setters.** Filling inputs with `reflect.Value.Set`
   requires exported field names. A per-type setter written by `Provide[R]`
   (`*(*R)(ptr) = v.(R)` at the field's offset via `unsafe`) would allow

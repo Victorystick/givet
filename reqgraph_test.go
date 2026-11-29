@@ -162,7 +162,14 @@ func TestPanicIsRecovered(t *testing.T) {
 	err := Run(context.Background(), reg, Into(&u))
 	var pe *PanicError
 	if !errors.As(err, &pe) || pe.Value != "oops" {
-		t.Errorf("err = %v, want PanicError(oops)", err)
+		t.Fatalf("err = %v, want PanicError(oops)", err)
+	}
+	// The message is one line; the stack is kept separately.
+	if msg := pe.Error(); msg != "givet: panic: oops" {
+		t.Errorf("Error() = %q, want one line without the stack", msg)
+	}
+	if !strings.Contains(string(pe.Stack), "TestPanicIsRecovered") {
+		t.Errorf("Stack doesn't show where the panic came from:\n%s", pe.Stack)
 	}
 }
 
