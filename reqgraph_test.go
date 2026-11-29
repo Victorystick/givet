@@ -520,3 +520,66 @@ func TestLazyAfterRunDoesNotStart(t *testing.T) {
 		t.Errorf("provider called %d times after Run returned, want 0", c)
 	}
 }
+
+func TestLazyOutsideRun(t *testing.T) {
+	if _, err := (Lazy[Flags]{}).Get(); !errors.Is(err, ErrNotBound) {
+		t.Errorf("zero Lazy: err = %v, want ErrNotBound", err)
+	}
+
+	l, fetched := NewLazy(Flags{"beta": true}, nil)
+	if fetched() {
+		t.Error("fetched before Get")
+	}
+	copied := l // a provider receives its input struct by value
+	if v, err := copied.Get(); !v["beta"] || err != nil {
+		t.Errorf("NewLazy value: got %v, %v", v, err)
+	}
+	if !fetched() {
+		t.Error("Get on a copy wasn't recorded")
+	}
+
+	boom := errors.New("boom")
+	l, _ = NewLazy(Flags(nil), boom)
+	if _, err := l.Get(); err != boom {
+		t.Errorf("NewLazy error: got %v, want boom", err)
+	}
+}
+
+// A provider called directly with NewLazy and NewTry inputs, the way a unit
+// test calls one.
+func TestProviderCalledDirectly(t *testing.T) {
+	type in struct {
+		U     User
+		Flags Lazy[Flags]
+		Perms Try[Perms]
+	}
+	greet := func(_ context.Context, in in) (string, error) {
+		s := "hi " + in.U.Name
+		if perms, err := in.Perms.Get(); err == nil && len(perms) > 0 {
+			s += " (" + perms[0] + ")"
+		}
+		if in.U.Name == "anon" {
+			return s, nil // anonymous users get no flags
+		}
+		f, err := in.Flags.Get()
+		if err != nil {
+			return "", err
+		}
+		if f["beta"] {
+			s += " [beta]"
+		}
+		return s, nil
+	}
+
+	flags, fetched := NewLazy(Flags{"beta": true}, nil)
+	got, err := greet(context.Background(), in{U: User{"ada"}, Flags: flags, Perms: NewTry(Perms{"admin"}, nil)})
+	if got != "hi ada (admin) [beta]" || err != nil || !fetched() {
+		t.Errorf("ada: %q, %v, fetched %v", got, err, fetched())
+	}
+
+	flags, fetched = NewLazy(Flags{"beta": true}, nil)
+	got, _ = greet(context.Background(), in{U: User{"anon"}, Flags: flags, Perms: NewTry(Perms(nil), errors.New("down"))})
+	if got != "hi anon" || fetched() {
+		t.Errorf("anon: %q, fetched %v; want no perms and no flags fetched", got, fetched())
+	}
+}

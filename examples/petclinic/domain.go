@@ -33,8 +33,17 @@ type (
 	// OwnedPets are the requested owner's pets.
 	OwnedPets []Pet
 
-	// Appointments are the requested pet's upcoming appointments.
+	// Appointments are the requested pet's upcoming appointments, from
+	// the scheduling service if it answers, or else from its cache.
 	Appointments []Appointment
+
+	// LiveAppointments are the appointments according to the scheduling
+	// service.
+	LiveAppointments []Appointment
+
+	// CachedAppointments are the appointments as of the last sync from the
+	// scheduling service: possibly stale, but available when it's down.
+	CachedAppointments []Appointment
 
 	Appointment struct {
 		Date   time.Time
@@ -56,5 +65,6 @@ type Backends interface {
 	PetsOf(context.Context, OwnerID) ([]Pet, error)
 	Owner(context.Context, OwnerID) (Owner, error)
 	Appointments(context.Context, PetID) ([]Appointment, error)
+	CachedAppointments(context.Context, PetID) ([]Appointment, error)
 	Insurance(context.Context, PetID) (Insurance, error)
 }

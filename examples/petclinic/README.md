@@ -28,37 +28,54 @@ flowchart LR
     n2(["api.GetPetProfileParams"]):::seed
     n3["api.GetPetProfileRes"]
     n4["petclinic.Appointments"]
-    n5["petclinic.Insurance"]
-    n6["petclinic.OwnedPets"]
-    n7["petclinic.Owner"]
-    n8["petclinic.OwnerID"]
-    n9["petclinic.Pet"]
-    n10["petclinic.PetID"]
-    n11["petclinic.PetOwner"]
-    n6 --> n1
-    n7 --> n1
+    n5["petclinic.CachedAppointments"]
+    n6["petclinic.Insurance"]
+    n7["petclinic.LiveAppointments"]
+    n8["petclinic.OwnedPets"]
+    n9["petclinic.Owner"]
+    n10["petclinic.OwnerID"]
+    n11["petclinic.Pet"]
+    n12["petclinic.PetID"]
+    n13["petclinic.PetOwner"]
+    n8 --> n1
+    n9 --> n1
     n4 --> n3
-    n5 -->|try| n3
-    n9 --> n3
+    n6 -->|try| n3
     n11 --> n3
-    n10 --> n4
-    n10 --> n5
-    n8 --> n6
-    n8 --> n7
-    n0 --> n8
+    n13 --> n3
+    n5 -.->|lazy| n4
+    n7 -->|try| n4
+    n12 --> n5
+    n12 --> n6
+    n12 --> n7
+    n10 --> n8
     n10 --> n9
-    n2 --> n10
-    n9 --> n11
+    n0 --> n10
+    n12 --> n11
+    n2 --> n12
+    n11 --> n13
     classDef seed stroke-dasharray: 4 2
     classDef missing stroke:#d33,stroke-width:2px
 ```
 <!-- /graph -->
 
 `GET /pets/{id}` fetches the pet, its appointments and its insurance in
-parallel, then the owner once the pet is known. Insurance is a
-`givet.Try[Insurance]` input, so a failing insurer only drops the optional
-`insurance` field. See `server_test.go`, which calls the API
-through the generated client.
+parallel, then the owner once the pet is known.
+
+- **Insurance is optional.** The response takes it as a
+  `givet.Try[Insurance]`, so a failing insurer only drops the `insurance`
+  field.
+- **Appointments fall back to a cache.** `appointments` takes the
+  scheduling service's answer as a `givet.Try[LiveAppointments]`, and the
+  last synced copy as a `givet.Lazy[CachedAppointments]`, which it reads
+  only if the service failed. When the service answers, the cache isn't
+  touched.
+
+**Tests.** `server_test.go` calls the API through the generated client,
+against fake backends. `providers_test.go` tests the providers that hold
+the API's logic, `appointments` and `petProfile`, by calling them directly:
+`givet.NewTry` and `givet.NewLazy` stand in for the inputs a run would
+supply, and `NewLazy` also reports whether the cache was read.
 
 **Telemetry.** `NewServer` takes the OpenTelemetry providers to use, and
 passes them to both ogen and [`otelgivet`](../../otelgivet). ogen starts a
@@ -70,8 +87,9 @@ GetPetProfile                  (ogen server span)
 ├── petclinic.PetID
 ├── petclinic.Pet
 │   └── backend.Pet
-├── petclinic.Appointments
+├── petclinic.LiveAppointments
 │   └── backend.Appointments
+├── petclinic.Appointments     the live ones; the cache isn't read
 ├── petclinic.Insurance        error: insurer unavailable
 │   └── backend.Insurance
 ├── petclinic.PetOwner

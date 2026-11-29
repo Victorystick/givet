@@ -8,6 +8,7 @@ import (
 	"runtime/debug"
 	"sort"
 	"sync"
+	"sync/atomic"
 	"time"
 )
 
@@ -112,6 +113,10 @@ type run struct {
 	mu      sync.Mutex
 	entries map[reflect.Type]*entry
 	closed  bool // set once the outputs are done; no new nodes start after
+
+	// fetched is set only on the stand-in run of a NewLazy, and records
+	// whether Get was called.
+	fetched *atomic.Bool
 	nodes   sync.WaitGroup
 }
 

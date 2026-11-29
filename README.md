@@ -103,6 +103,58 @@ See `example_test.go` for a complete HTTP handler, and
   waits for any node still running, so nothing outlives `Run` as long as nodes
   respect `ctx`. Output targets must not be read until `Run` returns.
 
+## Testing
+
+givet has no testing API of its own; ordinary Go patterns cover it.
+
+- **One provider:** call it. A provider is a plain function, so build its
+  input struct from values. `givet.NewTry(v, err)` makes a `Try` input, and
+  `givet.NewLazy(v, err)` makes a `Lazy` input plus a function that reports
+  whether the provider called `Get`, to check that it fetches only when it
+  should:
+
+  ```go
+  cached, fetched := givet.NewLazy(CachedAppointments(stale), nil)
+  got, err := appointments(ctx, appointmentsIn{
+      Live:   givet.NewTry(LiveAppointments(nil), errors.New("down")),
+      Cached: cached,
+  })
+  if !fetched() {
+      t.Error("didn't fall back to the cache")
+  }
+  ```
+
+  To test a provider this way, give it a name rather than defining it
+  inline in `Provide`.
+- **A whole run against fakes:** have the function that builds the registry
+  take its external dependencies (clients, stores) as interfaces, and pass
+  fakes in tests:
+
+  ```go
+  type Backends interface {
+      Pet(ctx context.Context, id PetID) (Pet, error)
+      // ...
+  }
+
+  func NewRegistry(b Backends) *givet.Registry {
+      reg := givet.NewRegistry()
+      givet.Provide(reg, func(ctx context.Context, in struct{ ID PetID }) (Pet, error) {
+          return b.Pet(ctx, in.ID)
+      })
+      // ...
+      return reg
+  }
+  ```
+
+  A fake can also fail on demand, to test how the graph handles a failing
+  service. Building a registry is cheap, so build one per test.
+- **Part of the graph:** ask `Run` for only the outputs under test. A run
+  needs only the seeds those outputs depend on.
+
+[`examples/petclinic`](examples/petclinic) does both: `providers_test.go`
+calls its providers directly, and `server_test.go` tests the whole API
+through the generated HTTP client.
+
 ## Deadlines and timeouts
 
 givet has no timeout options of its own. Every node receives a
