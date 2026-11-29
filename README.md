@@ -310,10 +310,11 @@ README, with a test that fails when the diagram is out of date.
 
 ## Performance
 
-`BenchmarkRun` (about 20 trivial nodes, 10 outputs) takes about 24 µs and 155
-allocations per run on a 2-core Xeon, which is roughly 1 µs per node. Most of
-that is a goroutine and a channel per node, not reflection. That is negligible
-next to real I/O.
+`BenchmarkRun` (about 20 trivial nodes, 10 outputs) takes 25–50 µs and 155
+allocations per run on small cloud and CI machines, which is roughly 1–2 µs
+per node. Most of that is a goroutine and a channel per node, not
+reflection. That is negligible next to real I/O. Run
+`go test -bench . -benchmem` to measure it on your own hardware.
 
 ## Prior art
 
