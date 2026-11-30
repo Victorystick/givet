@@ -94,6 +94,12 @@ See `example_test.go` for a complete HTTP handler, and
   failed output; outputs that succeeded keep their values. Panics are recovered
   into a `*PanicError`, whose message is one line and whose `Stack` field holds
   the stack trace.
+- **Labels.** `Label(name, Into(&dst))` names an output. A failed output's
+  `*OutputError` carries its `Label`, so a caller with a name per output,
+  such as the fields a client asked for, can tell which one failed without
+  keeping a map from targets to names. Labels must be unique within a run.
+  They appear in error messages but aren't given to Instruments, since a
+  label may be request data.
 - **Seeds.** `DeclareSeed[T]` marks T as a value every request supplies with
   `Seed` (a session, headers) instead of a provider. A run needs a seed only
   if one of its outputs depends on it, so a test can run part of the graph

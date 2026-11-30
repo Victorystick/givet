@@ -19,6 +19,7 @@ type config struct {
 	seeds       []seed
 	outputs     []output
 	instruments []Instrument
+	labelErrs   []error // misused Labels, reported by checkConfig
 }
 
 type seed struct {
@@ -28,6 +29,7 @@ type seed struct {
 
 type output struct {
 	spec   *spec
+	label  string  // from Label; empty if the output isn't labeled
 	target any     // the pointer passed in, for errors
 	addr   uintptr // target memory range, for overlap checks
 	size   uintptr
@@ -73,6 +75,49 @@ func Out[In, R any](dst *R, f func(context.Context, In) (R, error)) RunOption {
 	sp.name = fmt.Sprintf("Out[%v]", reflect.TypeFor[R]())
 	sp.output = true
 	return newOutput(dst, sp)
+}
+
+// Label names the outputs that o adds to a run, usually one Into or Out.
+// The label of a failed output is OutputError.Label, so a caller with a
+// name for each output, such as the field a client asked for, can tell
+// which one failed:
+//
+//	for _, name := range requested {
+//		opts = append(opts, givet.Label(name, outputFor(name)))
+//	}
+//	err := givet.Run(ctx, reg, opts...)
+//	// each *OutputError in err has the name as its Label
+//
+// Labels also appear in error messages. They aren't given to Instruments,
+// since a label may be request data.
+//
+// The labels of a run must be unique and not empty, and a Label must wrap
+// at least one output; Run reports a violation as a configuration error.
+// Seeds and Instruments in o pass through unlabeled. When Labels are
+// nested, the outermost one applies.
+func Label(label string, o RunOption) RunOption {
+	return optFunc(func(c *config) {
+		n := len(c.outputs)
+		o.apply(c)
+		switch {
+		case label == "":
+			c.labelErrs = append(c.labelErrs, errors.New("givet: empty output label"))
+		case len(c.outputs) == n:
+			c.labelErrs = append(c.labelErrs, fmt.Errorf("givet: label %q labels no output", label))
+		}
+		for i := n; i < len(c.outputs); i++ {
+			c.outputs[i].label = label
+		}
+	})
+}
+
+// describe names o for error messages: its label, if any, and its
+// target's type.
+func (o output) describe() string {
+	if o.label != "" {
+		return fmt.Sprintf("%q (%T)", o.label, o.target)
+	}
+	return fmt.Sprintf("%T", o.target)
 }
 
 func newOutput[T any](dst *T, sp *spec) RunOption {
@@ -127,7 +172,7 @@ type run struct {
 // The returned error is errors.Join of an *OutputError per failed output;
 // outputs that succeeded keep their values. Configuration errors (those
 // from Validate, needed seeds that weren't supplied, conflicting seeds,
-// overlapping targets) are returned before anything runs.
+// overlapping targets, misused labels) are returned before anything runs.
 //
 // When the outputs are done, Run cancels the context passed to the nodes
 // and waits for any node still running, so no goroutines outlive it as long
@@ -162,7 +207,7 @@ func Run(ctx context.Context, reg *Registry, opts ...RunOption) error {
 			defer outs.Done()
 			v, err := r.exec(o.spec, args, false)
 			if err != nil {
-				errs[i] = &OutputError{Target: o.target, Err: err}
+				errs[i] = &OutputError{Label: o.label, Target: o.target, Err: err}
 				return
 			}
 			o.write(v)
@@ -301,7 +346,18 @@ func (r *run) call(ctx context.Context, sp *spec, args []*entry) (v any, err err
 // ---------- Configuration checks ----------
 
 func checkConfig(reg *Registry, c *config) error {
-	var errs []error
+	errs := append([]error{}, c.labelErrs...)
+
+	labeled := map[string]bool{}
+	for _, o := range c.outputs {
+		if o.label == "" {
+			continue
+		}
+		if labeled[o.label] {
+			errs = append(errs, fmt.Errorf("givet: label %q is on more than one output", o.label))
+		}
+		labeled[o.label] = true
+	}
 
 	seeded := map[reflect.Type]bool{}
 	for _, s := range c.seeds {
@@ -319,8 +375,8 @@ func checkConfig(reg *Registry, c *config) error {
 	// dependencies, so only declared seeds and the Out nodes' dependencies
 	// can be missing here.
 	visited := map[reflect.Type]bool{}
-	var visit func(sp *spec)
-	visit = func(sp *spec) {
+	var visit func(sp *spec, name string)
+	visit = func(sp *spec, name string) {
 		for _, d := range sp.deps {
 			if visited[d.typ] {
 				continue
@@ -332,16 +388,20 @@ func checkConfig(reg *Registry, c *config) error {
 			p := reg.providers[d.typ]
 			switch {
 			case p != nil:
-				visit(p)
+				visit(p, p.name)
 			case reg.seeds[d.typ]:
-				errs = append(errs, fmt.Errorf("%w: declared seed %v was not seeded (needed by %s)", ErrNoProvider, d.typ, sp.name))
+				errs = append(errs, fmt.Errorf("%w: declared seed %v was not seeded (needed by %s)", ErrNoProvider, d.typ, name))
 			default:
-				errs = append(errs, fmt.Errorf("%w for %v (needed by %s)", ErrNoProvider, d.typ, sp.name))
+				errs = append(errs, fmt.Errorf("%w for %v (needed by %s)", ErrNoProvider, d.typ, name))
 			}
 		}
 	}
 	for _, o := range c.outputs {
-		visit(o.spec)
+		name := o.spec.name
+		if o.label != "" {
+			name += fmt.Sprintf(" %q", o.label)
+		}
+		visit(o.spec, name)
 	}
 
 	// Output targets must not overlap: they are written concurrently.
@@ -355,7 +415,7 @@ func checkConfig(reg *Registry, c *config) error {
 	for i := 1; i < len(outs); i++ {
 		prev, cur := outs[i-1], outs[i]
 		if cur.addr < prev.addr+prev.size {
-			errs = append(errs, fmt.Errorf("givet: output targets %T and %T overlap", prev.target, cur.target))
+			errs = append(errs, fmt.Errorf("givet: output targets %s and %s overlap", prev.describe(), cur.describe()))
 		}
 	}
 	return errors.Join(errs...)
