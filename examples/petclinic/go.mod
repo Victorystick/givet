@@ -6,7 +6,7 @@ require (
 	github.com/go-faster/errors v0.8.0
 	github.com/go-faster/jx v1.2.0
 	github.com/ogen-go/ogen v1.25.0
-	github.com/victorystick/givet v0.0.0
+	github.com/victorystick/givet v0.1.0
 	github.com/victorystick/givet/otelgivet v0.0.0
 	go.opentelemetry.io/otel v1.47.0
 	go.opentelemetry.io/otel/metric v1.47.0
