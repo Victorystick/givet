@@ -76,6 +76,16 @@ jobs:
       - name: Test
         run: go test -race ./...
 
+      # The steps above use the released givet that go.mod requires. This
+      # one uses the repository's own, so a givet change that breaks
+      # otelgivet fails here rather than for otelgivet's users. The
+      # workspace file lives outside the checkout.
+      - name: Test against this repository's givet
+        run: |
+          export GOWORK="$RUNNER_TEMP/go.work"
+          go work init "$PWD" "$(dirname "$PWD")"
+          go test -race ./...
+
   example-petclinic:
     runs-on: ubuntu-latest
     defaults:

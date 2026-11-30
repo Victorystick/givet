@@ -1,0 +1,4 @@
+# A local workspace for working on givet and otelgivet together:
+#   go work init . ./otelgivet
+go.work
+go.work.sum
