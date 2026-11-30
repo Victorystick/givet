@@ -24,23 +24,16 @@ import (
 // A policyField is how a request for one policy fills its field of the
 // response. petPolicies, the table of them by name, is generated from the
 // spec into policies_gen.go.
-type policyField struct {
-	// output returns the output that fills the field of p, and the
-	// output's target, to match it with the output's error.
-	output func(p *api.PetPolicies) (out givet.RunOption, target any)
-}
+type policyField func(p *api.PetPolicies) givet.RunOption
 
 // policy makes a policyField for the field that field returns. The output
 // takes the policy's node, of type T, and wraps it in the field's Opt type
 // O, so that a policy left unset is omitted from the response.
 func policy[T, O any](field func(*api.PetPolicies) *O, wrap func(T) O) policyField {
-	return policyField{
-		output: func(p *api.PetPolicies) (givet.RunOption, any) {
-			dst := field(p)
-			return givet.Out(dst, func(_ context.Context, in struct{ V T }) (O, error) {
-				return wrap(in.V), nil
-			}), dst
-		},
+	return func(p *api.PetPolicies) givet.RunOption {
+		return givet.Out(field(p), func(_ context.Context, in struct{ V T }) (O, error) {
+			return wrap(in.V), nil
+		})
 	}
 }
 
@@ -51,7 +44,6 @@ func (h *handler) GetPetPolicies(ctx context.Context, params api.GetPetPoliciesP
 		givet.Seed(PetID(params.PetId)),
 		givet.Seed(StaffID(params.XStaffID)),
 	}
-	names := map[any]string{} // output target -> policy name
 	seen := map[string]bool{}
 	for _, name := range params.Names {
 		if seen[name] {
@@ -63,9 +55,8 @@ func (h *handler) GetPetPolicies(ctx context.Context, params api.GetPetPoliciesP
 			res.Unknown = append(res.Unknown, name)
 			continue
 		}
-		out, target := field.output(&res.Policies)
-		opts = append(opts, out)
-		names[target] = name
+		// The label is how a failed output says which policy it was.
+		opts = append(opts, givet.Label(name, field(&res.Policies)))
 	}
 
 	err := givet.Run(ctx, h.reg, opts...)
@@ -75,7 +66,7 @@ func (h *handler) GetPetPolicies(ctx context.Context, params api.GetPetPoliciesP
 		if !ok {
 			return nil, err // a configuration error: nothing ran
 		}
-		failed[names[oe.Target]] = policyError(oe.Err)
+		failed[oe.Label] = policyError(oe.Err)
 	}
 	if len(failed) > 0 {
 		res.Errors.SetTo(failed)

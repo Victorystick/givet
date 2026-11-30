@@ -30,11 +30,15 @@ func (e *DepError) Unwrap() error { return e.Err }
 // OutputError reports that the output writing to Target (the pointer passed
 // to Into or Out) failed.
 type OutputError struct {
+	Label  string // from Label; empty if the output wasn't labeled
 	Target any
 	Err    error
 }
 
 func (e *OutputError) Error() string {
+	if e.Label != "" {
+		return fmt.Sprintf("output %q (%T): %v", e.Label, e.Target, e.Err)
+	}
 	return fmt.Sprintf("output %T: %v", e.Target, e.Err)
 }
 func (e *OutputError) Unwrap() error { return e.Err }
