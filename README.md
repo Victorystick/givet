@@ -285,7 +285,9 @@ Two instruments come with givet:
   the span in `Run`'s context, and the histograms `givet.node.duration` and
   `givet.node.wait.duration` with the node's name and outcome as
   attributes. A skipped node gets a zero-length span with an error status.
-  It needs Go 1.26, as current OpenTelemetry releases do.
+  It needs Go 1.26, as current OpenTelemetry releases do. Install it with
+  `go get github.com/victorystick/givet/otelgivet`. It has releases of its
+  own, tagged `otelgivet/vX.Y.Z`, and depends on a released givet.
 - **`givet.ProfileLabels()`** sets the pprof label `givet.node` while a
   provider runs. Every node runs on the same few givet functions, so a CPU
   profile can't otherwise tell them apart; with the label, `go tool pprof
