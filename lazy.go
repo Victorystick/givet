@@ -37,8 +37,7 @@ type Lazy[T any] struct {
 //		t.Error("fetched flags for an anonymous user")
 //	}
 func NewLazy[T any](v T, err error) (Lazy[T], func() (fetched bool)) {
-	e := &entry{done: make(chan struct{}), val: v, err: err}
-	close(e.done)
+	e := finishedEntry(v, err)
 	r := &run{
 		ctx:     context.Background(),
 		entries: map[reflect.Type]*entry{reflect.TypeFor[T](): e},
@@ -68,11 +67,36 @@ func (l Lazy[T]) Get() (T, error) {
 		v, _ := e.val.(T) // a nil interface value is T's zero value
 		return v, nil
 	}
-	e := l.r.start(t, true)
-	select {
-	case <-e.done:
-	case <-l.r.ctx.Done():
-		return zero, l.r.ctx.Err()
+	r := l.r
+	var ready []*entry
+	e := r.start(t, true, &ready)
+	for _, w := range ready {
+		if w != e {
+			go r.drain(w)
+		}
+	}
+	// If T is ready at once, run it here rather than block, but hand what
+	// it unblocks to new goroutines, so Get returns as soon as T is done.
+	if len(ready) > 0 && ready[len(ready)-1] == e {
+		if next := r.step(e); next != nil {
+			go r.drain(next)
+		}
+	}
+	e.mu.Lock()
+	var done chan struct{}
+	if !e.finished {
+		if e.done == nil {
+			e.done = make(chan struct{})
+		}
+		done = e.done
+	}
+	e.mu.Unlock()
+	if done != nil {
+		select {
+		case <-done:
+		case <-r.ctx.Done():
+			return zero, r.ctx.Err()
+		}
 	}
 	if e.err != nil {
 		return zero, &DepError{Type: t, Err: e.err}
