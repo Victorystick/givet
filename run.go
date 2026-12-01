@@ -23,8 +23,9 @@ type config struct {
 }
 
 type seed struct {
-	typ reflect.Type
-	val any
+	typ      reflect.Type
+	val      any
+	override bool // from Override: replaces a provider
 }
 
 type output struct {
@@ -44,11 +45,32 @@ func (f optFunc) apply(c *config) { f(c) }
 // available to nodes like any provided type. Providers may only depend on
 // types declared with DeclareSeed, but any type can be seeded for the Out
 // nodes of a single run. Seeding a type that also has a provider is an
-// error. To seed an interface type, instantiate explicitly:
-// Seed[io.Reader](r).
+// error; use Override for that. To seed an interface type, instantiate
+// explicitly: Seed[io.Reader](r).
 func Seed[T any](v T) RunOption {
 	return optFunc(func(c *config) {
 		c.seeds = append(c.seeds, seed{typ: reflect.TypeFor[T](), val: v})
+	})
+}
+
+// Override supplies v as the value of T for one run, in place of T's
+// provider, which doesn't run. Nor do T's own dependencies, unless
+// something else needs them, so the run needs no seeds for them.
+//
+// Use it to carry a value from one run into the next, such as a read
+// after a write that reuses what the write loaded:
+//
+//	err := givet.Run(ctx, reg, givet.Seed(id), givet.Into(&owner), givet.Into(&added))
+//	...
+//	err = givet.Run(ctx, reg, givet.Seed(id), givet.Override(owner), givet.Into(&list))
+//
+// What isn't overridden runs again, and so sees the write. Use it also to
+// replace one provider in a test. T must have a provider; for a type
+// without one, use Seed. Like a seed, an overridden value isn't a node of
+// the run, so Instruments don't see it.
+func Override[T any](v T) RunOption {
+	return optFunc(func(c *config) {
+		c.seeds = append(c.seeds, seed{typ: reflect.TypeFor[T](), val: v, override: true})
 	})
 }
 
@@ -171,8 +193,9 @@ type run struct {
 //
 // The returned error is errors.Join of an *OutputError per failed output;
 // outputs that succeeded keep their values. Configuration errors (those
-// from Validate, needed seeds that weren't supplied, conflicting seeds,
-// overlapping targets, misused labels) are returned before anything runs.
+// from Validate, needed seeds that weren't supplied, conflicting seeds or
+// overrides, overlapping targets, misused labels) are returned before
+// anything runs.
 //
 // When the outputs are done, Run cancels the context passed to the nodes
 // and waits for any node still running, so no goroutines outlive it as long
@@ -361,11 +384,14 @@ func checkConfig(reg *Registry, c *config) error {
 
 	seeded := map[reflect.Type]bool{}
 	for _, s := range c.seeds {
+		provided := reg.providers[s.typ] != nil
 		switch {
 		case seeded[s.typ]:
-			errs = append(errs, fmt.Errorf("givet: %v seeded twice", s.typ))
-		case reg.providers[s.typ] != nil:
-			errs = append(errs, fmt.Errorf("givet: %v is both seeded and provided", s.typ))
+			errs = append(errs, fmt.Errorf("givet: %v seeded or overridden twice", s.typ))
+		case s.override && !provided:
+			errs = append(errs, fmt.Errorf("givet: Override[%v] for a type without a provider; use Seed", s.typ))
+		case !s.override && provided:
+			errs = append(errs, fmt.Errorf("givet: %v is both seeded and provided; use Override to replace its provider", s.typ))
 		}
 		seeded[s.typ] = true
 	}

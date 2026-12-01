@@ -21,8 +21,8 @@ import (
 // plain input failed or the run was cancelled: Result.Skipped tells it
 // apart. An Instrument can't change a node's result.
 //
-// Seeds and Into outputs aren't nodes with work of their own, so they
-// aren't instrumented. Out outputs are.
+// Seeds, values given with Override, and Into outputs aren't nodes with
+// work of their own, so they aren't instrumented. Out outputs are.
 //
 // StartNode and the function it returns are called concurrently for
 // different nodes, and must not panic.

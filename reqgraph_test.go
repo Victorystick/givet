@@ -352,8 +352,8 @@ func TestSeeds(t *testing.T) {
 		t.Errorf("u = %v", u)
 	}
 
-	if err := Run(context.Background(), reg, Seed(User{}), Into(&u)); err == nil {
-		t.Error("seeding a provided type should fail")
+	if err := Run(context.Background(), reg, Seed(User{}), Into(&u)); err == nil || !strings.Contains(err.Error(), "use Override") {
+		t.Errorf("seeding a provided type: err = %v, want a pointer to Override", err)
 	}
 	if err := Run(context.Background(), reg, Seed(Session("1")), Seed(Session("2")), Into(&u)); err == nil {
 		t.Error("seeding a type twice should fail")
@@ -588,5 +588,49 @@ func TestProviderCalledDirectly(t *testing.T) {
 	got, _ = greet(context.Background(), in{U: User{"anon"}, Flags: flags, Perms: NewTry(Perms(nil), errors.New("down"))})
 	if got != "hi anon" || fetched() {
 		t.Errorf("anon: %q, fetched %v; want no perms and no flags fetched", got, fetched())
+	}
+}
+
+func TestOverride(t *testing.T) {
+	var userCalls, permsCalls atomic.Int32
+	reg := NewRegistry()
+	DeclareSeed[Session](reg)
+	Provide(reg, func(ctx context.Context, in struct{ S Session }) (User, error) {
+		userCalls.Add(1)
+		return User{Name: "user-" + string(in.S)}, nil
+	})
+	Provide(reg, func(ctx context.Context, in struct{ U User }) (Perms, error) {
+		permsCalls.Add(1)
+		return Perms{in.U.Name + ":read"}, nil
+	})
+
+	// User's provider doesn't run, so its Session isn't needed either.
+	var p Perms
+	mustRun(t, reg, Override(User{Name: "ada"}), Into(&p))
+	if len(p) != 1 || p[0] != "ada:read" || userCalls.Load() != 0 {
+		t.Errorf("perms = %v, User provided %d times; want ada's, without User's provider", p, userCalls.Load())
+	}
+
+	// Carrying a value into a second run: what isn't overridden runs again.
+	var u User
+	mustRun(t, reg, Seed(Session("1")), Into(&u), Into(&p))
+	mustRun(t, reg, Seed(Session("1")), Override(u), Into(&p))
+	if userCalls.Load() != 1 || permsCalls.Load() != 3 {
+		t.Errorf("User provided %d times, Perms %d; want 1 and 3", userCalls.Load(), permsCalls.Load())
+	}
+
+	for name, opts := range map[string][]RunOption{
+		"without a provider":    {Override(Session("1")), Into(&u)},
+		"overridden twice":      {Override(User{}), Override(User{}), Into(&u)},
+		"seeded and overridden": {Seed(Session("1")), Override(Session("2")), Into(&u)},
+	} {
+		want := map[string]string{
+			"without a provider":    "use Seed",
+			"overridden twice":      "overridden twice",
+			"seeded and overridden": "overridden twice",
+		}[name]
+		if err := Run(context.Background(), reg, opts...); err == nil || !strings.Contains(err.Error(), want) {
+			t.Errorf("%s: err = %v, want %q", name, err, want)
+		}
 	}
 }

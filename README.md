@@ -104,7 +104,9 @@ See `example_test.go` for a complete HTTP handler, and
   `Seed` (a session, headers) instead of a provider. A run needs a seed only
   if one of its outputs depends on it, so a test can run part of the graph
   without supplying every declared seed. Any type can also be seeded ad hoc
-  for the `Out` nodes of a single run.
+  for the `Out` nodes of a single run. `Override` replaces a provided type's
+  provider for one run; `Seed` refuses provided types, so a seed can't
+  shadow a provider by accident.
 - **Validation.** `Validate` freezes the registry, checks that every provider
   input has a provider or a declared seed, and rejects cycles, counting lazy
   edges, since forcing a lazy input inside a cycle would deadlock. Each `Run`
@@ -162,12 +164,47 @@ givet has no testing API of its own; ordinary Go patterns cover it.
 
   A fake can also fail on demand, to test how the graph handles a failing
   service. Building a registry is cheap, so build one per test.
+- **One provider replaced:** `Override(v)` gives a run v in place of a
+  provider's result, so a test can fake one node without changing the
+  registry. The provider's own inputs then aren't needed either.
 - **Part of the graph:** ask `Run` for only the outputs under test. A run
   needs only the seeds those outputs depend on.
 
 [`examples/petclinic`](examples/petclinic) does both: `providers_test.go`
 calls its providers directly, and `server_test.go` tests the whole API
 through the generated HTTP client.
+
+## Writes
+
+A write is a provider like any other. Have it return a receipt, such as
+`PetAdded`, and ask for that as an output. Running each node at most once
+per run suits a write, and a write that no output needs never runs. Some
+of givet's defaults suit reads better, though:
+
+- **Inputs start together.** A node's plain inputs all start at once, so a
+  write that one of them performs happens even if another fails. Whatever
+  must succeed before a write belongs among the write's own plain inputs,
+  and a write that only one branch needs belongs behind a `Lazy`.
+- **A failure can cancel a write.** Once the outputs are done, `Run` cancels
+  the context, including for a write still running beside an input that
+  failed early. A write that must finish once started can use
+  `context.WithoutCancel(ctx)` with a timeout of its own; `Run` still waits
+  for it.
+
+A read that must see a write is clearest as a second run. To reuse what
+the first run loaded, get it with `Into` and pass it to the second run with
+`Override`. Whatever isn't carried over runs again, and so sees the write:
+
+```go
+err := givet.Run(ctx, reg, givet.Seed(OwnerID(id)), givet.Seed(NewPet(name)),
+    givet.Into(&owner), givet.Into(&added))
+...
+err = givet.Run(ctx, reg, givet.Override(owner), givet.Into(&list))
+```
+
+Forgetting to carry a value over costs a fetch, not a stale read.
+`ExampleOverride` in [`example_override_test.go`](example_override_test.go)
+shows the whole request.
 
 ## Deadlines and timeouts
 
