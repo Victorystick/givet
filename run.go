@@ -163,6 +163,7 @@ type entry struct {
 	mu       sync.Mutex
 	finished bool
 	waiters  []*entry
+	wbuf     [2]*entry     // initial storage for waiters, which are usually few
 	done     chan struct{} // made by a blocked wait; closed by finish
 	val      any
 	err      error
@@ -180,6 +181,9 @@ func (e *entry) subscribe(w *entry) bool {
 	defer e.mu.Unlock()
 	if e.finished {
 		return false
+	}
+	if e.waiters == nil {
+		e.waiters = e.wbuf[:0]
 	}
 	e.waiters = append(e.waiters, w)
 	return true

@@ -319,7 +319,7 @@ README, with a test that fails when the diagram is out of date.
 
 ## Performance
 
-`BenchmarkRun` (about 20 trivial nodes, 10 outputs) takes 25–35 µs and 177
+`BenchmarkRun` (about 20 trivial nodes, 10 outputs) takes 25–35 µs and 147
 allocations per run on small cloud machines, which is roughly 1–2 µs per
 node. That is negligible next to real I/O. A node doesn't get a goroutine
 until it is ready, and then runs on the goroutine that finished its last
