@@ -319,7 +319,7 @@ README, with a test that fails when the diagram is out of date.
 
 ## Performance
 
-`BenchmarkRun` (about 20 trivial nodes, 10 outputs) takes 25–35 µs and 147
+`BenchmarkRun` (about 20 trivial nodes, 10 outputs) takes 25–35 µs and 177
 allocations per run on small cloud machines, which is roughly 1–2 µs per
 node. That is negligible next to real I/O. A node doesn't get a goroutine
 until it is ready, and then runs on the goroutine that finished its last
@@ -348,9 +348,6 @@ input if that one is free, so a chain costs no goroutines:
   (`*(*R)(ptr) = v.(R)` at the field's offset via `unsafe`) would allow
   unexported fields and avoid reflection per call. It isn't done yet; benchmark
   it first.
-- **Failing early.** A node could fail as soon as one of its plain inputs
-  fails. Instead it waits for all of them, so that the error it reports is
-  that of the first failed input in field order, not whichever failed first.
 - **No batching.** Keys are types only, so DataLoader-style batching (by ID) is
   out of scope.
 - **Lazy cycles.** These are rejected outright. A lazy edge that's provably
