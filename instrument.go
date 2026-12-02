@@ -10,8 +10,8 @@ import (
 // An Instrument adds tracing, metrics, profiling labels or logging to the
 // nodes of a run. Pass instruments to a run with Instrumented.
 //
-// StartNode is called on the node's own goroutine once its inputs are
-// ready, just before its provider is called. The returned context is the
+// StartNode is called on the goroutine that runs the node, once its inputs
+// are ready, just before its provider is called. The returned context is the
 // one the provider receives, so an Instrument can put a tracing span or
 // profiling labels into it. The returned function, if not nil, is called
 // with the node's Result once the provider has returned.
@@ -25,7 +25,10 @@ import (
 // aren't instrumented. Out outputs are.
 //
 // StartNode and the function it returns are called concurrently for
-// different nodes, and must not panic.
+// different nodes, and must not panic. One goroutine may run several nodes
+// in turn, the goroutine that called Run among them, so an Instrument that
+// changes goroutine state, such as profile labels, must restore it in the
+// function it returns.
 type Instrument interface {
 	StartNode(ctx context.Context, n Node) (context.Context, func(Result))
 }
@@ -59,8 +62,8 @@ type Result struct {
 	// Err is the error the node failed with, or nil.
 	Err error
 	// Skipped is true if the provider wasn't called: a plain input failed
-	// (Err is a *DepError) or the run was cancelled while the node was
-	// waiting for its inputs.
+	// (Err is a *DepError) or the run had been cancelled by the time the
+	// node's inputs were ready.
 	Skipped bool
 	// Waited is how long the node waited for its inputs, from when it was
 	// started until StartNode was called.
@@ -84,6 +87,10 @@ func Instrumented(ins ...Instrument) RunOption {
 // other goroutine profiles can be filtered or grouped by node, as in
 // go tool pprof -tagfocus givet.node=petclinic.Pet. Goroutines a provider
 // starts inherit the label.
+//
+// When the provider returns, the goroutine gets back the labels of the
+// context passed to Run. Set the caller's labels with pprof.Do, which puts
+// them in that context too, and the goroutine that called Run keeps them.
 //
 // Put it after a tracing Instrument to have the tracing span in the
 // context it labels.

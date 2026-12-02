@@ -37,8 +37,7 @@ type Lazy[T any] struct {
 //		t.Error("fetched flags for an anonymous user")
 //	}
 func NewLazy[T any](v T, err error) (Lazy[T], func() (fetched bool)) {
-	e := &entry{done: make(chan struct{}), val: v, err: err}
-	close(e.done)
+	e := finishedEntry(v, err)
 	r := &run{
 		ctx:     context.Background(),
 		entries: map[reflect.Type]*entry{reflect.TypeFor[T](): e},
@@ -68,11 +67,17 @@ func (l Lazy[T]) Get() (T, error) {
 		v, _ := e.val.(T) // a nil interface value is T's zero value
 		return v, nil
 	}
-	e := l.r.start(t, true)
-	select {
-	case <-e.done:
-	case <-l.r.ctx.Done():
-		return zero, l.r.ctx.Err()
+	r := l.r
+	var ready []*entry
+	e := r.start(t, true, &ready)
+	// Ready nodes get goroutines of their own rather than run here: the
+	// caller is inside a node, and running another node here would reset
+	// goroutine state such as profile labels when that node ends.
+	for _, w := range ready {
+		go r.drain(w)
+	}
+	if err := e.wait(r.ctx); err != nil {
+		return zero, err
 	}
 	if e.err != nil {
 		return zero, &DepError{Type: t, Err: e.err}

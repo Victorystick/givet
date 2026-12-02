@@ -144,10 +144,82 @@ func newOutput[T any](dst *T, sp *spec) RunOption {
 
 // ---------- Per-run state ----------
 
+// entry is a node of a run: a seed, a provider's result, an output, or the
+// root that Run waits on. It is a future with subscribers: nodes waiting
+// for it subscribe, and finish hands them back to be notified.
+//
+// A node doesn't get a goroutine until it is ready. pending counts its
+// inputs that haven't finished, and the goroutine that finishes the last
+// one runs the node next, or starts a goroutine for it if it already has
+// a node to run.
 type entry struct {
-	done chan struct{} // closed once val and err are set
-	val  any
-	err  error
+	// Set before the node is ready, and read-only after.
+	sp      *spec    // nil for a finished-at-birth entry
+	args    []*entry // inputs; nil at lazy positions
+	lazy    bool     // started by Lazy.Get, for instruments
+	created time.Time
+	pending atomic.Int32
+
+	mu       sync.Mutex
+	finished bool
+	waiters  []*entry
+	wbuf     [2]*entry     // initial storage for waiters, which are usually few
+	done     chan struct{} // made by a blocked wait; closed by finish
+	val      any
+	err      error
+}
+
+// finishedEntry returns an entry that is already finished.
+func finishedEntry(v any, err error) *entry {
+	return &entry{finished: true, val: v, err: err}
+}
+
+// subscribe adds w to e's waiters, unless e has finished, and reports
+// whether it did.
+func (e *entry) subscribe(w *entry) bool {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	if e.finished {
+		return false
+	}
+	if e.waiters == nil {
+		e.waiters = e.wbuf[:0]
+	}
+	e.waiters = append(e.waiters, w)
+	return true
+}
+
+// finish sets e's result and returns its waiters.
+func (e *entry) finish(v any, err error) []*entry {
+	e.mu.Lock()
+	defer e.mu.Unlock()
+	e.val, e.err, e.finished = v, err, true
+	if e.done != nil {
+		close(e.done)
+	}
+	ws := e.waiters
+	e.waiters = nil
+	return ws
+}
+
+// wait blocks until e has finished or ctx is done.
+func (e *entry) wait(ctx context.Context) error {
+	e.mu.Lock()
+	if e.finished {
+		e.mu.Unlock()
+		return nil
+	}
+	if e.done == nil {
+		e.done = make(chan struct{})
+	}
+	done := e.done
+	e.mu.Unlock()
+	select {
+	case <-done:
+		return nil
+	case <-ctx.Done():
+		return ctx.Err()
+	}
 }
 
 type run struct {
@@ -163,6 +235,13 @@ type run struct {
 	// whether Get was called.
 	fetched *atomic.Bool
 	nodes   sync.WaitGroup
+}
+
+// rootSpec is the node Run waits on, whose inputs are the outputs.
+var rootSpec = &spec{
+	name:     "root",
+	plumbing: true,
+	call:     func(context.Context, *run, []*entry) (any, error) { return nil, nil },
 }
 
 // Run evaluates the outputs given in opts, with the given seeds, and returns
@@ -191,29 +270,25 @@ func Run(ctx context.Context, reg *Registry, opts ...RunOption) error {
 
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	r := &run{reg: reg, ctx: ctx, ins: c.instruments, entries: map[reflect.Type]*entry{}}
+	r := &run{reg: reg, ctx: ctx, ins: c.instruments, entries: make(map[reflect.Type]*entry, len(c.seeds))}
 	for _, s := range c.seeds {
-		e := &entry{done: make(chan struct{}), val: s.val}
-		close(e.done)
-		r.entries[s.typ] = e
+		r.entries[s.typ] = finishedEntry(s.val, nil)
 	}
 
-	errs := make([]error, len(c.outputs))
-	var outs sync.WaitGroup
+	var ready []*entry
+	outs := make([]*entry, len(c.outputs))
 	for i, o := range c.outputs {
-		args := r.startDeps(o.spec)
-		outs.Add(1)
-		go func() {
-			defer outs.Done()
-			v, err := r.exec(o.spec, args, false)
-			if err != nil {
-				errs[i] = &OutputError{Label: o.label, Target: o.target, Err: err}
-				return
-			}
-			o.write(v)
-		}()
+		outs[i] = r.newNode(o.spec, false, r.startDeps(o.spec, &ready), &ready)
 	}
-	outs.Wait()
+	root := r.newNode(rootSpec, false, outs, &ready)
+	// Run's own goroutine takes one ready node, so a run whose nodes form
+	// a single chain starts no goroutines at all.
+	var next *entry
+	for _, e := range ready {
+		next = r.schedule(next, e)
+	}
+	r.drain(next)
+	root.wait(r.ctx)
 	cancel()
 	// From here on, start doesn't start new nodes: a Lazy kept past its
 	// node (or past Run) gets the context's error. Setting closed under mu
@@ -222,87 +297,147 @@ func Run(ctx context.Context, reg *Registry, opts ...RunOption) error {
 	r.closed = true
 	r.mu.Unlock()
 	r.nodes.Wait()
+
+	errs := make([]error, len(outs))
+	for i, o := range c.outputs {
+		if err := outs[i].err; err != nil {
+			errs[i] = &OutputError{Label: o.label, Target: o.target, Err: err}
+		} else {
+			o.write(outs[i].val)
+		}
+	}
 	return errors.Join(errs...)
 }
 
-// start returns the entry for t, starting its provider (and, first, its
-// non-lazy dependencies) if this is the first request for t in the run.
-// Once the run is closed, a new request fails with the context's error.
-// lazy reports whether the request comes from Lazy.Get.
-func (r *run) start(t reflect.Type, lazy bool) *entry {
+// start returns the entry for t, creating its node (and, first, those of
+// its non-lazy dependencies) if this is the first request for t in the
+// run. Nodes that are ready at once are appended to ready, for the caller
+// to run. Once the run is closed, a new request fails with the context's
+// error. lazy reports whether the request comes from Lazy.Get.
+func (r *run) start(t reflect.Type, lazy bool, ready *[]*entry) *entry {
 	r.mu.Lock()
 	if e, ok := r.entries[t]; ok {
 		r.mu.Unlock()
 		return e
 	}
-	e := &entry{done: make(chan struct{})}
-	r.entries[t] = e
-	if r.closed {
-		r.mu.Unlock()
-		e.err = r.ctx.Err()
-		close(e.done)
-		return e
-	}
-	r.nodes.Add(1) // under mu, so it can't race with Run's nodes.Wait
-	r.mu.Unlock()
-
 	sp := r.reg.providers[t]
-	if sp == nil { // only reachable via a misused Lazy; checkConfig catches the rest
-		e.err = fmt.Errorf("%w for %v", ErrNoProvider, t)
-		close(e.done)
-		r.nodes.Done()
-		return e
+	var e *entry
+	switch {
+	case r.closed:
+		e = finishedEntry(nil, r.ctx.Err())
+	case sp == nil: // only reachable via a misused Lazy; checkConfig catches the rest
+		e = finishedEntry(nil, fmt.Errorf("%w for %v", ErrNoProvider, t))
+	default:
+		e = &entry{sp: sp, lazy: lazy}
+		r.nodes.Add(1) // under mu, so it can't race with Run's nodes.Wait
 	}
-	args := r.startDeps(sp)
-	go func() {
-		defer r.nodes.Done()
-		defer close(e.done)
-		e.val, e.err = r.exec(sp, args, lazy)
-	}()
+	r.entries[t] = e
+	r.mu.Unlock()
+	if e.sp != nil {
+		r.link(e, r.startDeps(sp, ready), ready)
+	}
 	return e
 }
 
 // startDeps starts every non-lazy dependency of sp. Recursion terminates
 // because Validate has rejected cycles.
-func (r *run) startDeps(sp *spec) []*entry {
+func (r *run) startDeps(sp *spec, ready *[]*entry) []*entry {
 	args := make([]*entry, len(sp.deps))
 	for i, d := range sp.deps {
 		if d.kind != lazyDep {
-			args[i] = r.start(d.typ, false)
+			args[i] = r.start(d.typ, false, ready)
 		}
 	}
 	return args
 }
 
-// exec waits for sp's non-lazy dependencies, then calls it. If a plain
-// dependency failed, sp is not called and fails with a *DepError; a failed
-// Try dependency is passed to sp instead. lazy reports whether sp was
-// started by Lazy.Get, for instruments.
-func (r *run) exec(sp *spec, args []*entry, lazy bool) (any, error) {
+// newNode returns a node for sp with the given inputs, not keyed by type.
+func (r *run) newNode(sp *spec, lazy bool, args []*entry, ready *[]*entry) *entry {
+	e := &entry{sp: sp, lazy: lazy}
+	r.nodes.Add(1)
+	r.link(e, args, ready)
+	return e
+}
+
+// link subscribes e to its unfinished inputs, or if there are none,
+// appends it to ready.
+func (r *run) link(e *entry, args []*entry, ready *[]*entry) {
+	if len(r.ins) > 0 {
+		e.created = time.Now()
+	}
+	e.args = args
+	e.pending.Store(1) // held until e has subscribed to every input
+	for _, a := range args {
+		if a != nil {
+			e.pending.Add(1)
+			if !a.subscribe(e) {
+				e.pending.Add(-1)
+			}
+		}
+	}
+	if e.pending.Add(-1) == 0 {
+		*ready = append(*ready, e)
+	}
+}
+
+// drain runs e, then, for as long as there is one, a node that the
+// previous one made ready.
+func (r *run) drain(e *entry) {
+	for e != nil {
+		e = r.step(e)
+	}
+}
+
+// step runs e, then returns one of the waiters it made ready, for the
+// caller to run next.
+func (r *run) step(e *entry) (next *entry) {
+	for _, w := range e.finish(r.exec(e)) {
+		if w.pending.Add(-1) == 0 {
+			next = r.schedule(next, w)
+		}
+	}
+	r.nodes.Done()
+	return next
+}
+
+// schedule returns w as the node to run next if there is none yet, and
+// otherwise starts a goroutine for w.
+func (r *run) schedule(next, w *entry) *entry {
+	if next == nil {
+		return w
+	}
+	go r.drain(w)
+	return next
+}
+
+// exec calls e's spec once its inputs have finished. If a plain dependency
+// failed, or the run was cancelled, the spec is not called and e fails; a
+// failed Try dependency is passed to the spec instead.
+func (r *run) exec(e *entry) (any, error) {
+	sp := e.sp
 	if len(r.ins) == 0 || sp.plumbing {
-		if err := r.wait(sp, args); err != nil {
+		if err := r.depErr(e); err != nil {
 			return nil, err
 		}
-		return r.call(r.ctx, sp, args)
+		return r.call(r.ctx, sp, e.args)
 	}
 
-	started := time.Now()
-	waitErr := r.wait(sp, args)
 	called := time.Now()
+	waitErr := r.depErr(e)
 
-	n := Node{Name: sp.name, Type: sp.typ, Output: sp.output, Lazy: lazy}
+	n := Node{Name: sp.name, Type: sp.typ, Output: sp.output, Lazy: e.lazy}
 	ctx := r.ctx
 	ends := make([]func(Result), len(r.ins))
 	for i, in := range r.ins {
 		ctx, ends[i] = in.StartNode(ctx, n)
 	}
 
-	res := Result{Waited: called.Sub(started)}
+	res := Result{Waited: called.Sub(e.created)}
 	var v any
 	if waitErr != nil {
 		res.Err, res.Skipped = waitErr, true
 	} else {
-		v, res.Err = r.call(ctx, sp, args)
+		v, res.Err = r.call(ctx, sp, e.args)
 		res.Ran = time.Since(called)
 	}
 	for i := len(ends) - 1; i >= 0; i-- {
@@ -313,24 +448,15 @@ func (r *run) exec(sp *spec, args []*entry, lazy bool) (any, error) {
 	return v, res.Err
 }
 
-// wait blocks until sp's non-lazy dependencies have finished, and returns
-// a *DepError for the first plain one that failed.
-func (r *run) wait(sp *spec, args []*entry) error {
-	for i, d := range sp.deps {
-		if d.kind == lazyDep {
-			continue
-		}
-		a := args[i]
-		select {
-		case <-a.done:
-		case <-r.ctx.Done():
-			return r.ctx.Err()
-		}
-		if a.err != nil && d.kind == plainDep {
-			return &DepError{Type: d.typ, Err: a.err}
+// depErr returns a *DepError for the first plain dependency of e that
+// failed, or the context's error if the run has been cancelled.
+func (r *run) depErr(e *entry) error {
+	for i, d := range e.sp.deps {
+		if d.kind == plainDep && e.args[i].err != nil {
+			return &DepError{Type: d.typ, Err: e.args[i].err}
 		}
 	}
-	return nil
+	return r.ctx.Err()
 }
 
 // call calls sp with ctx, recovering a panic into a *PanicError.
@@ -404,7 +530,7 @@ func checkConfig(reg *Registry, c *config) error {
 		visit(o.spec, name)
 	}
 
-	// Output targets must not overlap: they are written concurrently.
+	// Output targets must not overlap: writing one would change another.
 	outs := make([]output, 0, len(c.outputs))
 	for _, o := range c.outputs {
 		if o.size > 0 {

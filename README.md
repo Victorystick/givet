@@ -15,8 +15,9 @@ go get github.com/victorystick/givet
 A registry of **providers**, built once at startup, describes how to produce
 values. Each value is identified only by its Go type. Every request then calls
 `Run` with **seeds** (values the request supplies) and **outputs** (where to
-write the results). Each needed node is evaluated at most once per run, in its
-own goroutine, and starts as soon as its inputs are ready.
+write the results). Each needed node is evaluated at most once per run, and
+starts as soon as its inputs are ready. Nodes that are ready at the same time
+run concurrently.
 
 ```go
 reg := givet.NewRegistry()
@@ -269,8 +270,8 @@ err := givet.Run(ctx, reg,
 )
 ```
 
-`StartNode` is called on the node's goroutine once its inputs are ready,
-and the context it returns is the one the provider gets. That's how a
+`StartNode` is called on the goroutine that runs the node, once its inputs
+are ready, and the context it returns is the one the provider gets. That's how a
 node's span, and so its client spans, end up nested under it. The function
 it returns gets the node's `Result`: its error, whether it was skipped, and
 how long it waited and ran. Every node gets exactly one of each, skipped
@@ -318,10 +319,12 @@ README, with a test that fails when the diagram is out of date.
 
 ## Performance
 
-`BenchmarkRun` (about 20 trivial nodes, 10 outputs) takes 25–50 µs and 155
-allocations per run on small cloud and CI machines, which is roughly 1–2 µs
-per node. Most of that is a goroutine and a channel per node, not
-reflection. That is negligible next to real I/O. Run
+`BenchmarkRun` (about 20 trivial nodes, 10 outputs) takes 25–35 µs and 147
+allocations per run on small cloud machines, which is roughly 1–2 µs per
+node. That is negligible next to real I/O. A node doesn't get a goroutine
+until it is ready, and then runs on the goroutine that finished its last
+input if that one is free, so a chain costs no goroutines:
+`BenchmarkRunChain` (four nodes in a row) takes about 3 µs. Run
 `go test -bench . -benchmem` to measure it on your own hardware.
 
 ## Prior art
@@ -345,8 +348,6 @@ reflection. That is negligible next to real I/O. Run
   (`*(*R)(ptr) = v.(R)` at the field's offset via `unsafe`) would allow
   unexported fields and avoid reflection per call. It isn't done yet; benchmark
   it first.
-- **Goroutine per node.** Cheap nodes could run inline on the goroutine of
-  whoever completed their last input.
 - **No batching.** Keys are types only, so DataLoader-style batching (by ID) is
   out of scope.
 - **Lazy cycles.** These are rejected outright. A lazy edge that's provably

@@ -204,3 +204,69 @@ func TestProfileLabels(t *testing.T) {
 		t.Errorf("givet.node label = %q, %v; want givet.insA", label, ok)
 	}
 }
+
+type (
+	lblOuter int
+	lblInner int
+)
+
+// goroutineLabels returns the pprof labels of the calling goroutine, as
+// the goroutine profile prints them.
+//
+//go:noinline
+func goroutineLabels() string {
+	var b strings.Builder
+	pprof.Lookup("goroutine").WriteTo(&b, 1)
+	for _, rec := range strings.Split(b.String(), "\n\n") {
+		if strings.Contains(rec, "givet.goroutineLabels") {
+			for _, line := range strings.Split(rec, "\n") {
+				if l, ok := strings.CutPrefix(line, "# labels: "); ok {
+					return l
+				}
+			}
+			return ""
+		}
+	}
+	return ""
+}
+
+// A node that fetches a Lazy keeps its own profile label for the rest of
+// its work. Get runs ready nodes on new goroutines rather than its own;
+// this guards against that changing.
+func TestProfileLabelsAfterLazyGet(t *testing.T) {
+	reg := NewRegistry()
+	Provide(reg, func(context.Context, none) (lblInner, error) { return 1, nil })
+	var before, after string
+	Provide(reg, func(_ context.Context, in struct{ I Lazy[lblInner] }) (lblOuter, error) {
+		before = goroutineLabels()
+		in.I.Get()
+		after = goroutineLabels()
+		return 0, nil
+	})
+	var v lblOuter
+	mustRun(t, reg, Instrumented(ProfileLabels()), Into(&v))
+	if !strings.Contains(before, "givet.lblOuter") {
+		t.Fatalf("labels before Get = %s, want givet.lblOuter", before)
+	}
+	if after != before {
+		t.Errorf("labels after Get = %s, want %s", after, before)
+	}
+}
+
+// The goroutine that calls Run keeps labels set with pprof.Do, though it
+// runs labeled nodes itself.
+func TestProfileLabelsOfRunCaller(t *testing.T) {
+	reg := NewRegistry()
+	Provide(reg, func(context.Context, none) (lblInner, error) { return 1, nil })
+	Provide(reg, func(_ context.Context, in struct{ I lblInner }) (lblOuter, error) { return 0, nil })
+	pprof.Do(context.Background(), pprof.Labels("caller", "handler"), func(ctx context.Context) {
+		before := goroutineLabels()
+		var v lblOuter
+		if err := Run(ctx, reg, Instrumented(ProfileLabels()), Into(&v)); err != nil {
+			t.Fatal(err)
+		}
+		if after := goroutineLabels(); after != before {
+			t.Errorf("labels after Run = %s, want %s", after, before)
+		}
+	})
+}

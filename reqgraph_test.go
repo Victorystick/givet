@@ -590,3 +590,28 @@ func TestProviderCalledDirectly(t *testing.T) {
 		t.Errorf("anon: %q, fetched %v; want no perms and no flags fetched", got, fetched())
 	}
 }
+
+type (
+	chainA int
+	chainB int
+	chainC int
+	chainD int
+)
+
+// A chain A → B → C → D with one output, the case where a run needs no
+// goroutine besides the caller's.
+func BenchmarkRunChain(b *testing.B) {
+	reg := NewRegistry()
+	Provide(reg, func(context.Context, none) (chainA, error) { return 1, nil })
+	Provide(reg, func(_ context.Context, in struct{ A chainA }) (chainB, error) { return chainB(in.A) + 1, nil })
+	Provide(reg, func(_ context.Context, in struct{ B chainB }) (chainC, error) { return chainC(in.B) + 1, nil })
+	Provide(reg, func(_ context.Context, in struct{ C chainC }) (chainD, error) { return chainD(in.C) + 1, nil })
+	ctx := context.Background()
+	b.ReportAllocs()
+	for b.Loop() {
+		var d chainD
+		if err := Run(ctx, reg, Into(&d)); err != nil {
+			b.Fatal(err)
+		}
+	}
+}
