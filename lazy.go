@@ -70,7 +70,13 @@ func (l Lazy[T]) Get() (T, error) {
 	r := l.r
 	var ready []*entry
 	e := r.start(t, true, &ready)
-	if err := r.await(e, ready); err != nil {
+	// Ready nodes get goroutines of their own rather than run here: the
+	// caller is inside a node, and running another node here would reset
+	// goroutine state such as profile labels when that node ends.
+	for _, w := range ready {
+		go r.drain(w)
+	}
+	if err := e.wait(r.ctx); err != nil {
 		return zero, err
 	}
 	if e.err != nil {

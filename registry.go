@@ -12,9 +12,12 @@
 //
 //	givet.Provide(reg, func(ctx context.Context, in permsIn) (Perms, error) { ... })
 //
-// Run evaluates the nodes needed by a set of outputs, each at most once and
-// each in its own goroutine, starting every node as soon as its inputs are
-// ready. Nodes with no inputs (In = struct{}) start immediately.
+// Run evaluates the nodes needed by a set of outputs, each at most once,
+// starting every node as soon as its inputs are ready. Nodes with no inputs
+// (In = struct{}) start immediately. Nodes that are ready at the same time
+// run concurrently. A node that becomes ready runs on the goroutine that
+// finished its last input, if that goroutine is free, so a chain of nodes
+// runs on one goroutine.
 //
 // A provider is a plain function, so a unit test can call it directly, with
 // NewTry and NewLazy standing in for Try and Lazy inputs. Instrumented adds

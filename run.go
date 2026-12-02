@@ -202,12 +202,6 @@ func (e *entry) finish(v any, err error) []*entry {
 	return ws
 }
 
-func (e *entry) isFinished() bool {
-	e.mu.Lock()
-	defer e.mu.Unlock()
-	return e.finished
-}
-
 // wait blocks until e has finished or ctx is done.
 func (e *entry) wait(ctx context.Context) error {
 	e.mu.Lock()
@@ -286,7 +280,15 @@ func Run(ctx context.Context, reg *Registry, opts ...RunOption) error {
 	for i, o := range c.outputs {
 		outs[i] = r.newNode(o.spec, false, r.startDeps(o.spec, &ready), &ready)
 	}
-	r.await(r.newNode(rootSpec, false, outs, &ready), ready)
+	root := r.newNode(rootSpec, false, outs, &ready)
+	// Run's own goroutine takes one ready node, so a run whose nodes form
+	// a single chain starts no goroutines at all.
+	var next *entry
+	for _, e := range ready {
+		next = r.schedule(next, e)
+	}
+	r.drain(next)
+	root.wait(r.ctx)
 	cancel()
 	// From here on, start doesn't start new nodes: a Lazy kept past its
 	// node (or past Run) gets the context's error. Setting closed under mu
@@ -376,23 +378,6 @@ func (r *run) link(e *entry, args []*entry, ready *[]*entry) {
 	if e.pending.Add(-1) == 0 {
 		*ready = append(*ready, e)
 	}
-}
-
-// await runs nodes on the calling goroutine while e is unfinished, starting
-// with one of ready, then blocks until e has finished or the run is
-// cancelled. The rest of ready get goroutines of their own.
-func (r *run) await(e *entry, ready []*entry) error {
-	var next *entry
-	for _, w := range ready {
-		next = r.schedule(next, w)
-	}
-	for next != nil && !e.isFinished() {
-		next = r.step(next)
-	}
-	if next != nil {
-		go r.drain(next)
-	}
-	return e.wait(r.ctx)
 }
 
 // drain runs e, then, for as long as there is one, a node that the
