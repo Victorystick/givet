@@ -62,8 +62,8 @@ type Result struct {
 	// Err is the error the node failed with, or nil.
 	Err error
 	// Skipped is true if the provider wasn't called: a plain input failed
-	// (Err is a *DepError) or the run was cancelled while the node was
-	// waiting for its inputs.
+	// (Err is a *DepError) or the run had been cancelled by the time the
+	// node's inputs were ready.
 	Skipped bool
 	// Waited is how long the node waited for its inputs, from when it was
 	// started until StartNode was called.

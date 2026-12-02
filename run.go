@@ -526,7 +526,7 @@ func checkConfig(reg *Registry, c *config) error {
 		visit(o.spec, name)
 	}
 
-	// Output targets must not overlap: they are written concurrently.
+	// Output targets must not overlap: writing one would change another.
 	outs := make([]output, 0, len(c.outputs))
 	for _, o := range c.outputs {
 		if o.size > 0 {

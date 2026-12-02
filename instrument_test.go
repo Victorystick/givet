@@ -231,7 +231,8 @@ func goroutineLabels() string {
 }
 
 // A node that fetches a Lazy keeps its own profile label for the rest of
-// its work, even if the lazy node ran on its goroutine.
+// its work. Get runs ready nodes on new goroutines rather than its own;
+// this guards against that changing.
 func TestProfileLabelsAfterLazyGet(t *testing.T) {
 	reg := NewRegistry()
 	Provide(reg, func(context.Context, none) (lblInner, error) { return 1, nil })
