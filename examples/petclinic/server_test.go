@@ -5,6 +5,7 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"slices"
 	"sync"
 	"testing"
 	"time"
@@ -19,11 +20,16 @@ type fakeBackends struct {
 	insurerDown   bool
 	schedulerDown bool
 	billingDown   bool
+	// Insurance lookups fail for these pets only, as if the insurer had
+	// trouble with their records.
+	insuranceFails map[PetID]bool
 
-	mu       sync.Mutex
-	calls    map[string]int
-	inFlight int
-	peak     int
+	mu        sync.Mutex
+	calls     map[string]int
+	petsArg   []PetID   // the IDs of the last Pets call
+	ownersArg []OwnerID // the IDs of the last Owners call
+	inFlight  int
+	peak      int
 }
 
 var (
@@ -42,6 +48,18 @@ var (
 	}
 	octDay  = func(d int) time.Time { return time.Date(2026, 10, d, 0, 0, 0, 0, time.UTC) }
 	overdue = map[OwnerID][]Invoice{10: {{2000, octDay(30)}, {4500, octDay(15)}}}
+
+	at = func(d, hour, min int) time.Time {
+		return day(d).Add(time.Duration(hour)*time.Hour + time.Duration(min)*time.Minute)
+	}
+	// Clinic 1's visits by day. On the 7th, Rex comes twice, and both pets
+	// are Ada's. On the 8th, Stray's owner doesn't exist, and on the 9th,
+	// neither does the pet.
+	visits = map[time.Time][]Visit{
+		day(7): {{at(7, 9, 0), "vaccination", 1}, {at(7, 9, 30), "check-up", 2}, {at(7, 16, 0), "follow-up", 1}},
+		day(8): {{at(8, 10, 0), "check-up", 3}},
+		day(9): {{at(9, 10, 0), "check-up", 404}},
+	}
 )
 
 // enter records a call to the backend name. Like an instrumented client,
@@ -108,7 +126,7 @@ func (f *fakeBackends) CachedAppointments(ctx context.Context, id PetID) ([]Appo
 
 func (f *fakeBackends) Insurance(ctx context.Context, id PetID) (Insurance, error) {
 	defer f.enter(ctx, "Insurance")()
-	if f.insurerDown {
+	if f.insurerDown || f.insuranceFails[id] {
 		return Insurance{}, errors.New("insurer unavailable")
 	}
 	return Insurance{Provider: "PetSure", Policy: "P-1"}, nil
@@ -128,6 +146,42 @@ func (f *fakeBackends) OverdueInvoices(ctx context.Context, id OwnerID) ([]Invoi
 		return nil, errors.New("billing service unavailable")
 	}
 	return overdue[id], nil
+}
+
+func (f *fakeBackends) Schedule(ctx context.Context, clinic ClinicID, date time.Time) ([]Visit, error) {
+	defer f.enter(ctx, "Schedule")()
+	if clinic != 1 {
+		return nil, ErrNotFound
+	}
+	return visits[date], nil
+}
+
+func (f *fakeBackends) Pets(ctx context.Context, ids []PetID) (map[PetID]Pet, error) {
+	defer f.enter(ctx, "Pets")()
+	f.mu.Lock()
+	f.petsArg = ids
+	f.mu.Unlock()
+	out := map[PetID]Pet{}
+	for _, id := range ids {
+		if p, ok := pets[id]; ok {
+			out[id] = p
+		}
+	}
+	return out, nil
+}
+
+func (f *fakeBackends) Owners(ctx context.Context, ids []OwnerID) (map[OwnerID]Owner, error) {
+	defer f.enter(ctx, "Owners")()
+	f.mu.Lock()
+	f.ownersArg = ids
+	f.mu.Unlock()
+	out := map[OwnerID]Owner{}
+	for _, id := range ids {
+		if o, ok := owners[id]; ok {
+			out[id] = o
+		}
+	}
+	return out, nil
 }
 
 // newClient serves the API over HTTP and returns the generated client.
@@ -270,5 +324,100 @@ func TestOwnerProfileNotFound(t *testing.T) {
 	}
 	if e, ok := res.(*api.Error); !ok || e.Message != "no such owner" {
 		t.Errorf("got %#v, want 404 no such owner", res)
+	}
+}
+
+func getSchedule(t *testing.T, b Backends, clinic ClinicID, date time.Time) api.GetClinicScheduleRes {
+	t.Helper()
+	res, err := newClient(t, b).GetClinicSchedule(context.Background(), api.GetClinicScheduleParams{ClinicId: int64(clinic), Date: date})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return res
+}
+
+func TestClinicSchedule(t *testing.T) {
+	b := &fakeBackends{}
+	res := getSchedule(t, b, 1, day(7))
+	s, ok := res.(*api.ClinicSchedule)
+	if !ok {
+		t.Fatalf("got %T, want *api.ClinicSchedule", res)
+	}
+	if len(s.Visits) != 3 {
+		t.Fatalf("got %d visits, want 3", len(s.Visits))
+	}
+	for i, want := range []struct{ pet, reason string }{{"Rex", "vaccination"}, {"Tom", "check-up"}, {"Rex", "follow-up"}} {
+		v := s.Visits[i]
+		if v.Pet.Name != want.pet || v.Reason != want.reason || v.Owner.Name != "Ada" || !v.Insurance.IsSet() {
+			t.Errorf("visit %d = %+v, want %s for %s, owned by Ada, insured", i, v, want.reason, want.pet)
+		}
+	}
+	if !s.Visits[1].Time.Equal(at(7, 9, 30)) {
+		t.Errorf("visit 1 at %v, want %v", s.Visits[1].Time, at(7, 9, 30))
+	}
+
+	// Three visits, but one call for the pets and one for the owners, each
+	// asking for every ID once. Insurance has no batch call, so it's one
+	// call per pet, not per visit.
+	for name, want := range map[string]int{"Schedule": 1, "Pets": 1, "Owners": 1, "Insurance": 2} {
+		if n := b.calls[name]; n != want {
+			t.Errorf("%s called %d times, want %d", name, n, want)
+		}
+	}
+	if !slices.Equal(b.petsArg, []PetID{1, 2}) || !slices.Equal(b.ownersArg, []OwnerID{10}) {
+		t.Errorf("asked for pets %v and owners %v, want [1 2] and [10]", b.petsArg, b.ownersArg)
+	}
+	if b.calls["Pet"] != 0 || b.calls["Owner"] != 0 {
+		t.Errorf("single-ID lookups called for the schedule: %v", b.calls)
+	}
+	// The pets and their insurance depend only on the visits, so the Pets
+	// call overlaps the two insurance lookups.
+	if b.peak < 3 {
+		t.Errorf("at most %d backend calls overlapped, want 3", b.peak)
+	}
+}
+
+func TestClinicScheduleWithInsuranceGaps(t *testing.T) {
+	// The insurer fails for Tom only: only his visit loses its insurance.
+	s := getSchedule(t, &fakeBackends{insuranceFails: map[PetID]bool{2: true}}, 1, day(7)).(*api.ClinicSchedule)
+	for i, want := range []bool{true, false, true} {
+		if got := s.Visits[i].Insurance.IsSet(); got != want {
+			t.Errorf("visit %d (%s) insured = %v, want %v", i, s.Visits[i].Pet.Name, got, want)
+		}
+	}
+
+	// With the insurer down, every visit is still listed, without insurance.
+	s = getSchedule(t, &fakeBackends{insurerDown: true}, 1, day(7)).(*api.ClinicSchedule)
+	if len(s.Visits) != 3 {
+		t.Fatalf("got %d visits, want 3", len(s.Visits))
+	}
+	for i, v := range s.Visits {
+		if v.Insurance.IsSet() {
+			t.Errorf("visit %d insurance = %v, want it omitted", i, v.Insurance)
+		}
+	}
+}
+
+func TestClinicScheduleNotFound(t *testing.T) {
+	res := getSchedule(t, &fakeBackends{}, 404, day(7))
+	if e, ok := res.(*api.Error); !ok || e.Message != "no such clinic" {
+		t.Errorf("got %#v, want 404 no such clinic", res)
+	}
+}
+
+func TestClinicScheduleWithUnknownPetOrOwnerIsServerError(t *testing.T) {
+	// On the 8th, a visit's pet has an owner that doesn't exist; on the
+	// 9th, the pet itself doesn't. Either is an inconsistency between
+	// services, not a missing clinic, so it must not become a 404.
+	srv, err := NewServer(&fakeBackends{}, Telemetry{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, date := range []string{"2026-12-08", "2026-12-09"} {
+		rec := httptest.NewRecorder()
+		srv.ServeHTTP(rec, httptest.NewRequest("GET", "/clinics/1/schedule?date="+date, nil))
+		if rec.Code != http.StatusInternalServerError {
+			t.Errorf("%s: status = %d, want 500; body: %s", date, rec.Code, rec.Body)
+		}
 	}
 }

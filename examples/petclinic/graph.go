@@ -21,6 +21,8 @@ func NewRegistry(b Backends) *givet.Registry {
 	givet.DeclareSeed[PetID](reg)
 	givet.DeclareSeed[OwnerID](reg)
 	givet.DeclareSeed[StaffID](reg)
+	givet.DeclareSeed[ClinicID](reg)
+	givet.DeclareSeed[ScheduleDate](reg)
 
 	// Domain nodes. Pet, LiveAppointments and Insurance depend only on
 	// PetID, so they're fetched in parallel; PetOwner waits for Pet.
@@ -78,6 +80,10 @@ func NewRegistry(b Backends) *givet.Registry {
 	// policies_gen.go. The handler asks for those that the request names;
 	// see policies.go.
 	providePolicies(reg)
+
+	// The nodes of GET /clinics/{id}/schedule, a list whose items need
+	// data from several services; see schedule.go.
+	provideSchedule(reg, b)
 
 	return reg
 }

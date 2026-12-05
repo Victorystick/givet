@@ -11,7 +11,7 @@ import (
 )
 
 var (
-	rn6AllowedHeaders = map[string]string{
+	rn9AllowedHeaders = map[string]string{
 		"GET": "X-Staff-Id",
 	}
 )
@@ -67,6 +67,56 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 				break
 			}
 			switch elem[0] {
+			case 'c': // Prefix: "clinics/"
+
+				if l := len("clinics/"); len(elem) >= l && elem[0:l] == "clinics/" {
+					elem = elem[l:]
+				} else {
+					break
+				}
+
+				// Param: "clinicId"
+				// Match until "/"
+				idx := strings.IndexByte(elem, '/')
+				if idx < 0 {
+					idx = len(elem)
+				}
+				args[0] = elem[:idx]
+				elem = elem[idx:]
+
+				if len(elem) == 0 {
+					break
+				}
+				switch elem[0] {
+				case '/': // Prefix: "/schedule"
+
+					if l := len("/schedule"); len(elem) >= l && elem[0:l] == "/schedule" {
+						elem = elem[l:]
+					} else {
+						break
+					}
+
+					if len(elem) == 0 {
+						// Leaf node.
+						switch r.Method {
+						case "GET":
+							s.handleGetClinicScheduleRequest([1]string{
+								args[0],
+							}, elemIsEscaped, w, r)
+						default:
+							s.notAllowed(w, r, notAllowedParams{
+								allowedMethods: "GET",
+								allowedHeaders: nil,
+								acceptPost:     "",
+								acceptPatch:    "",
+							})
+						}
+
+						return
+					}
+
+				}
+
 			case 'o': // Prefix: "owners/"
 
 				if l := len("owners/"); len(elem) >= l && elem[0:l] == "owners/" {
@@ -156,7 +206,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 						default:
 							s.notAllowed(w, r, notAllowedParams{
 								allowedMethods: "GET",
-								allowedHeaders: rn6AllowedHeaders,
+								allowedHeaders: rn9AllowedHeaders,
 								acceptPost:     "",
 								acceptPatch:    "",
 							})
@@ -267,6 +317,54 @@ func (s *Server) FindPath(method string, u *url.URL) (r Route, _ bool) {
 				break
 			}
 			switch elem[0] {
+			case 'c': // Prefix: "clinics/"
+
+				if l := len("clinics/"); len(elem) >= l && elem[0:l] == "clinics/" {
+					elem = elem[l:]
+				} else {
+					break
+				}
+
+				// Param: "clinicId"
+				// Match until "/"
+				idx := strings.IndexByte(elem, '/')
+				if idx < 0 {
+					idx = len(elem)
+				}
+				args[0] = elem[:idx]
+				elem = elem[idx:]
+
+				if len(elem) == 0 {
+					break
+				}
+				switch elem[0] {
+				case '/': // Prefix: "/schedule"
+
+					if l := len("/schedule"); len(elem) >= l && elem[0:l] == "/schedule" {
+						elem = elem[l:]
+					} else {
+						break
+					}
+
+					if len(elem) == 0 {
+						// Leaf node.
+						switch method {
+						case "GET":
+							r.name = GetClinicScheduleOperation
+							r.summary = "The visits booked at a clinic on one day, with each visit's pet, owner and insurance."
+							r.operationID = "getClinicSchedule"
+							r.operationGroup = ""
+							r.pathPattern = "/clinics/{clinicId}/schedule"
+							r.args = args
+							r.count = 1
+							return r, true
+						default:
+							return
+						}
+					}
+
+				}
+
 			case 'o': // Prefix: "owners/"
 
 				if l := len("owners/"); len(elem) >= l && elem[0:l] == "owners/" {

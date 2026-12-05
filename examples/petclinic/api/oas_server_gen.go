@@ -8,6 +8,12 @@ import (
 
 // Handler handles operations described by OpenAPI v3 specification.
 type Handler interface {
+	// GetClinicSchedule implements getClinicSchedule operation.
+	//
+	// The visits booked at a clinic on one day, with each visit's pet, owner and insurance.
+	//
+	// GET /clinics/{clinicId}/schedule
+	GetClinicSchedule(ctx context.Context, params GetClinicScheduleParams) (GetClinicScheduleRes, error)
 	// GetOwnerProfile implements getOwnerProfile operation.
 	//
 	// An owner with their pets.

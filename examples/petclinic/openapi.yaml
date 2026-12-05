@@ -78,6 +78,30 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
+  /clinics/{clinicId}/schedule:
+    get:
+      operationId: getClinicSchedule
+      summary: The visits booked at a clinic on one day, with each visit's pet, owner and insurance.
+      parameters:
+        - name: clinicId
+          in: path
+          required: true
+          schema: { type: integer, format: int64 }
+        - name: date
+          in: query
+          required: true
+          schema: { type: string, format: date }
+      responses:
+        "200":
+          description: The day's visits, in order.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ClinicSchedule" }
+        "404":
+          description: No such clinic.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
 components:
   schemas:
     Pet:
@@ -118,6 +142,25 @@ components:
           description: Omitted when the insurer can't be reached.
           allOf:
             - $ref: "#/components/schemas/Insurance"
+    Visit:
+      type: object
+      required: [time, reason, pet, owner]
+      properties:
+        time: { type: string, format: date-time }
+        reason: { type: string }
+        pet: { $ref: "#/components/schemas/Pet" }
+        owner: { $ref: "#/components/schemas/Owner" }
+        insurance:
+          description: Omitted when the insurer can't be reached for this pet.
+          allOf:
+            - $ref: "#/components/schemas/Insurance"
+    ClinicSchedule:
+      type: object
+      required: [visits]
+      properties:
+        visits:
+          type: array
+          items: { $ref: "#/components/schemas/Visit" }
     OwnerProfile:
       type: object
       required: [owner, pets]

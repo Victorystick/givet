@@ -49,7 +49,7 @@ func NewServer(b Backends, tel Telemetry, opts ...api.ServerOption) (*api.Server
 // handler implements the generated api.Handler. Each profile method seeds
 // the ID from its params, asks for its response, and maps the domain's
 // not-found errors to the API's 404 responses. GetPetPolicies is in
-// policies.go.
+// policies.go, and GetClinicSchedule in schedule.go.
 type handler struct {
 	reg         *givet.Registry
 	instruments givet.RunOption // for every run
@@ -73,9 +73,10 @@ func (h *handler) GetOwnerProfile(ctx context.Context, params api.GetOwnerProfil
 	return res, err
 }
 
-// serve runs h's graph with seed and returns the value of type R.
-func serve[R any](ctx context.Context, h *handler, seed givet.RunOption) (R, error) {
+// serve runs h's graph with seeds and returns the value of type R.
+func serve[R any](ctx context.Context, h *handler, seeds ...givet.RunOption) (R, error) {
 	var res R
-	err := givet.Run(ctx, h.reg, h.instruments, seed, givet.Into(&res))
+	opts := append([]givet.RunOption{h.instruments, givet.Into(&res)}, seeds...)
+	err := givet.Run(ctx, h.reg, opts...)
 	return res, err
 }

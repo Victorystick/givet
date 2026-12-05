@@ -7,7 +7,8 @@ ogen gives every operation its own params type and response sum type, and
 givet keys nodes by type, so the two fit together like this:
 
 - **One registry for the whole API** (`graph.go`). The IDs that requests
-  name (`PetID`, `OwnerID`, `StaffID`) are declared seeds, and each
+  name (`PetID`, `OwnerID`, `StaffID`, `ClinicID`, `ScheduleDate`) are
+  declared seeds, and each
   operation's response type (`api.GetPetProfileRes`, an interface) is a
   node. A run evaluates only what its response needs. The handlers seed
   the IDs rather than their operation's params type, since a type has only
@@ -27,11 +28,13 @@ The whole graph, from `Registry.Graph().Mermaid()`:
 ```mermaid
 flowchart LR
     api_BalanceWarningPolicy["api.BalanceWarningPolicy"]
+    api_GetClinicScheduleRes["api.GetClinicScheduleRes"]
     api_GetOwnerProfileRes["api.GetOwnerProfileRes"]
     api_GetPetProfileRes["api.GetPetProfileRes"]
     api_MedicalRecordPolicy["api.MedicalRecordPolicy"]
     petclinic_Appointments["petclinic.Appointments"]
     petclinic_CachedAppointments["petclinic.CachedAppointments"]
+    petclinic_ClinicID(["petclinic.ClinicID"]):::seed
     petclinic_Insurance["petclinic.Insurance"]
     petclinic_LiveAppointments["petclinic.LiveAppointments"]
     petclinic_OverdueInvoices["petclinic.OverdueInvoices"]
@@ -41,10 +44,19 @@ flowchart LR
     petclinic_Pet["petclinic.Pet"]
     petclinic_PetID(["petclinic.PetID"]):::seed
     petclinic_PetOwner["petclinic.PetOwner"]
+    petclinic_ScheduleDate(["petclinic.ScheduleDate"]):::seed
     petclinic_Staff["petclinic.Staff"]
     petclinic_StaffID(["petclinic.StaffID"]):::seed
+    petclinic_VisitInsurance["petclinic.VisitInsurance"]
+    petclinic_VisitOwners["petclinic.VisitOwners"]
+    petclinic_VisitPets["petclinic.VisitPets"]
+    petclinic_Visits["petclinic.Visits"]
     petclinic_OverdueInvoices -.->|lazy| api_BalanceWarningPolicy
     petclinic_Staff --> api_BalanceWarningPolicy
+    petclinic_VisitInsurance -->|try| api_GetClinicScheduleRes
+    petclinic_VisitOwners --> api_GetClinicScheduleRes
+    petclinic_VisitPets --> api_GetClinicScheduleRes
+    petclinic_Visits --> api_GetClinicScheduleRes
     petclinic_OwnedPets --> api_GetOwnerProfileRes
     petclinic_Owner --> api_GetOwnerProfileRes
     petclinic_Appointments --> api_GetPetProfileRes
@@ -64,6 +76,11 @@ flowchart LR
     petclinic_PetID --> petclinic_Pet
     petclinic_Pet --> petclinic_PetOwner
     petclinic_StaffID --> petclinic_Staff
+    petclinic_Visits --> petclinic_VisitInsurance
+    petclinic_VisitPets --> petclinic_VisitOwners
+    petclinic_Visits --> petclinic_VisitPets
+    petclinic_ClinicID --> petclinic_Visits
+    petclinic_ScheduleDate --> petclinic_Visits
     classDef seed stroke-dasharray: 4 2
     classDef missing stroke:#d33,stroke-width:2px
 ```
@@ -130,9 +147,64 @@ longer exists (`names=medicalRecord,balanceWarning,retiredPolicy`):
   function, tested by calling it. Data that a policy needs and no node
   provides is a new node in `graph.go`.
 
+`GET /clinics/{id}/schedule?date=2026-12-07` lists a clinic's visits for
+a day, each with its pet, owner and insurance:
+
+```json
+{
+  "visits": [
+    {
+      "time": "2026-12-07T09:00:00Z", "reason": "vaccination",
+      "pet":   { "id": 1, "name": "Rex", "species": "dog" },
+      "owner": { "id": 10, "name": "Ada" },
+      "insurance": { "provider": "PetSure", "policy": "P-1" }
+    },
+    {
+      "time": "2026-12-07T09:30:00Z", "reason": "check-up",
+      "pet":   { "id": 2, "name": "Tom", "species": "cat" },
+      "owner": { "id": 10, "name": "Ada" }
+    }
+  ]
+}
+```
+
+Tom's visit has no `insurance` here because the insurer couldn't answer
+for him; the other visits keep theirs.
+
+It's a list whose items need data from several services, the kind of
+endpoint where a loop that fetches per item would make N calls (the
+"N+1" problem). It's written in `schedule.go`.
+
+- **One node per data source, not per item.** `Visits` comes from the
+  scheduling service. `VisitPets` takes all of them and fetches their pets
+  in one call, and `VisitOwners` takes the pets and fetches their owners in
+  one call. A schedule with three visits makes the same calls as one with
+  fifty. Each set of IDs is deduplicated first, so a pet with two visits,
+  or an owner with two pets, is fetched once.
+- **The levels are in the graph.** `VisitPets` and `VisitInsurance` need
+  only the visits, so they're fetched in parallel. `VisitOwners` waits
+  for the pets, because visits don't name owners. The response joins the
+  results with map lookups in memory.
+- **A service without a batch call.** The insurer's `Insurance` takes one
+  ID. That's on purpose, to show a common case, not a recommendation:
+  where you own the service, give it a batch call. `VisitInsurance` calls
+  it once per pet, a few at a time, all inside one node, so the graph
+  still has one node per data source.
+- **Items fail one by one.** A failed insurance lookup leaves out only
+  that visit's insurance. If every lookup fails, the node fails, so an
+  outage shows up in traces, and the response, which takes it as a
+  `givet.Try`, lists every visit without insurance.
+- **Sets get types of their own.** `VisitPets` rather than `[]Pet` or
+  `Pet`, since `Pet` already means the requested pet, and a type has one
+  value per run.
+- **Missing references are server errors.** A pet or owner that a visit
+  refers to but the batch call didn't return means the services disagree.
+  It's a 500, not a 404 for the clinic, and not a silently dropped visit.
+
 **Tests.** `server_test.go` calls the API through the generated client,
 against fake backends. `providers_test.go` tests the providers that hold
-the API's logic, `appointments` and `petProfile`, by calling them directly,
+the API's logic, `appointments`, `petProfile` and `clinicSchedule`, by
+calling them directly,
 and `policies_test.go` does both for the policies:
 `givet.NewTry` and `givet.NewLazy` stand in for the inputs a run would
 supply, and `NewLazy` also reports whether the cache was read.
