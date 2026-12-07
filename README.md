@@ -419,7 +419,10 @@ input if that one is free, so a chain costs no goroutines:
   unexported fields and avoid reflection per call. It isn't done yet; benchmark
   it first.
 - **No batching.** Keys are types only, so DataLoader-style batching (by ID) is
-  out of scope.
+  out of scope. For a list whose items need data from other services, use one
+  node per data source that fetches for every item at once, as
+  `GET /clinics/{id}/schedule` in [`examples/petclinic`](examples/petclinic)
+  does.
 - **Lazy cycles.** These are rejected outright. A lazy edge that's provably
   never forced inside the cycle would be safe, but isn't distinguishable
   statically.

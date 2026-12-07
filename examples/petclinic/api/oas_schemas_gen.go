@@ -73,6 +73,23 @@ func (s *BalanceWarningPolicy) SetOverdueSince(val OptDate) {
 	s.OverdueSince = val
 }
 
+// Ref: #/components/schemas/ClinicSchedule
+type ClinicSchedule struct {
+	Visits []Visit `json:"visits"`
+}
+
+// GetVisits returns the value of Visits.
+func (s *ClinicSchedule) GetVisits() []Visit {
+	return s.Visits
+}
+
+// SetVisits sets the value of Visits.
+func (s *ClinicSchedule) SetVisits(val []Visit) {
+	s.Visits = val
+}
+
+func (*ClinicSchedule) getClinicScheduleRes() {}
+
 // Ref: #/components/schemas/Error
 type Error struct {
 	Message string `json:"message"`
@@ -88,8 +105,9 @@ func (s *Error) SetMessage(val string) {
 	s.Message = val
 }
 
-func (*Error) getOwnerProfileRes() {}
-func (*Error) getPetProfileRes()   {}
+func (*Error) getClinicScheduleRes() {}
+func (*Error) getOwnerProfileRes()   {}
+func (*Error) getPetProfileRes()     {}
 
 // Ref: #/components/schemas/Insurance
 type Insurance struct {
@@ -712,4 +730,64 @@ func (s *PolicyError) SetCode(val string) {
 // SetMessage sets the value of Message.
 func (s *PolicyError) SetMessage(val OptString) {
 	s.Message = val
+}
+
+// Ref: #/components/schemas/Visit
+type Visit struct {
+	Time   time.Time `json:"time"`
+	Reason string    `json:"reason"`
+	Pet    Pet       `json:"pet"`
+	Owner  Owner     `json:"owner"`
+	// Omitted when the insurer can't be reached for this pet.
+	Insurance OptInsurance `json:"insurance"`
+}
+
+// GetTime returns the value of Time.
+func (s *Visit) GetTime() time.Time {
+	return s.Time
+}
+
+// GetReason returns the value of Reason.
+func (s *Visit) GetReason() string {
+	return s.Reason
+}
+
+// GetPet returns the value of Pet.
+func (s *Visit) GetPet() Pet {
+	return s.Pet
+}
+
+// GetOwner returns the value of Owner.
+func (s *Visit) GetOwner() Owner {
+	return s.Owner
+}
+
+// GetInsurance returns the value of Insurance.
+func (s *Visit) GetInsurance() OptInsurance {
+	return s.Insurance
+}
+
+// SetTime sets the value of Time.
+func (s *Visit) SetTime(val time.Time) {
+	s.Time = val
+}
+
+// SetReason sets the value of Reason.
+func (s *Visit) SetReason(val string) {
+	s.Reason = val
+}
+
+// SetPet sets the value of Pet.
+func (s *Visit) SetPet(val Pet) {
+	s.Pet = val
+}
+
+// SetOwner sets the value of Owner.
+func (s *Visit) SetOwner(val Owner) {
+	s.Owner = val
+}
+
+// SetInsurance sets the value of Insurance.
+func (s *Visit) SetInsurance(val OptInsurance) {
+	s.Insurance = val
 }
