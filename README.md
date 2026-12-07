@@ -407,6 +407,16 @@ input if that one is free, so a chain costs no goroutines:
 - **google/wire**: compile-time DI via code generation.
 - **Haxl** (Haskell) and **DataLoader** (JS): deduplicate and batch data
   fetches per request.
+- **GraphQL** solves a different problem: it lets clients choose the shape of
+  the response. givet is how a server computes a response whose shape it
+  knows. The execution models differ, though. GraphQL resolves a tree that
+  follows the response: a field's resolver runs once its parent's value is
+  known, and two resolvers that need the same value fetch it twice unless
+  they share a DataLoader. givet resolves a graph keyed by type: each value
+  is computed once per run, and starts as soon as its own inputs are ready,
+  wherever it appears in the response. Reach for GraphQL when many clients
+  need different slices of the same data; reach for givet when your
+  endpoints are fixed and each fans out to several services.
 
 ## Open questions
 
