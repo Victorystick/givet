@@ -3,6 +3,7 @@ package givet
 import (
 	"context"
 	"errors"
+	"runtime"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -612,6 +613,33 @@ func BenchmarkRunChain(b *testing.B) {
 		var d chainD
 		if err := Run(ctx, reg, Into(&d)); err != nil {
 			b.Fatal(err)
+		}
+	}
+}
+
+// goroutineID returns the calling goroutine's ID, from its stack trace.
+func goroutineID() string {
+	buf := make([]byte, 64)
+	buf = buf[:runtime.Stack(buf, false)]
+	return strings.Fields(string(buf))[1] // "goroutine 7 [running]:"
+}
+
+// A chain whose every link is also an output runs on Run's goroutine: an
+// Into output never blocks, so it must not take the place of the next link.
+func TestChainWithOutputsRunsOnCaller(t *testing.T) {
+	var ids [3]string
+	reg := NewRegistry()
+	Provide(reg, func(context.Context, none) (chainA, error) { ids[0] = goroutineID(); return 1, nil })
+	Provide(reg, func(_ context.Context, in struct{ A chainA }) (chainB, error) { ids[1] = goroutineID(); return 2, nil })
+	Provide(reg, func(_ context.Context, in struct{ B chainB }) (chainC, error) { ids[2] = goroutineID(); return 3, nil })
+	var a chainA
+	var b chainB
+	var c chainC
+	mustRun(t, reg, Into(&a), Into(&b), Into(&c))
+	caller := goroutineID()
+	for i, id := range ids {
+		if id != caller {
+			t.Errorf("link %d ran on goroutine %s, want Run's, %s", i, id, caller)
 		}
 	}
 }

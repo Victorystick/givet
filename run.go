@@ -384,13 +384,13 @@ func (r *run) link(e *entry, args []*entry, ready *[]*entry) {
 // previous one made ready.
 func (r *run) drain(e *entry) {
 	for e != nil {
-		e = r.step(e)
+		e = r.step(e, nil)
 	}
 }
 
-// step runs e, then returns one of the waiters it made ready, for the
-// caller to run next.
-func (r *run) step(e *entry) (next *entry) {
+// step runs e, then returns next, or if next is nil, one of the waiters
+// e made ready, for the caller to run next.
+func (r *run) step(e, next *entry) *entry {
 	for _, w := range e.finish(r.exec(e)) {
 		if w.pending.Add(-1) == 0 {
 			next = r.schedule(next, w)
@@ -400,10 +400,15 @@ func (r *run) step(e *entry) (next *entry) {
 	return next
 }
 
-// schedule returns w as the node to run next if there is none yet, and
-// otherwise starts a goroutine for w.
+// schedule decides where the ready node w runs. Plumbing never blocks, so
+// it runs here and now, leaving the caller free for a node that does work.
+// Otherwise w becomes the node to run next if there is none yet, or gets
+// a goroutine of its own.
 func (r *run) schedule(next, w *entry) *entry {
-	if next == nil {
+	switch {
+	case w.sp.plumbing:
+		return r.step(w, next)
+	case next == nil:
 		return w
 	}
 	go r.drain(w)
