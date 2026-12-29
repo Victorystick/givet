@@ -89,12 +89,14 @@ See `example_test.go` for a complete HTTP handler, and
   starts every needed node right away. Each node waits on its own inputs, so
   independent work overlaps automatically. To overlap an extra piece of I/O,
   make it its own node.
-- **Failure is partial.** If a non-lazy input fails, the node isn't called and
-  fails with a `*DepError` that wraps the cause, so `errors.Is` and `errors.As`
-  work through chains. `Run` returns `errors.Join` of a `*OutputError` per
-  failed output; outputs that succeeded keep their values. Panics are recovered
-  into a `*PanicError`, whose message is one line and whose `Stack` field holds
-  the stack trace.
+- **Failure is partial.** If a plain input fails, the node isn't called and
+  fails right away, without waiting for its other inputs. Its error is a
+  `*DepError` that wraps the cause, so `errors.Is` and `errors.As` work
+  through chains; if several inputs fail, it reports the first to do so.
+  `Run` returns `errors.Join` of a `*OutputError` per failed output; outputs
+  that succeeded keep their values. Panics are recovered into a
+  `*PanicError`, whose message is one line and whose `Stack` field holds the
+  stack trace.
 - **Labels.** `Label(name, Into(&dst))` names an output. A failed output's
   `*OutputError` carries its `Label`, so a caller with a name per output,
   such as the fields a client asked for, can tell which one failed without
@@ -181,14 +183,14 @@ per run suits a write, and a write that no output needs never runs. Some
 of givet's defaults suit reads better, though:
 
 - **Inputs start together.** A node's plain inputs all start at once, so a
-  write that one of them performs happens even if another fails. Whatever
+  write that one of them performs may happen even if another fails. Whatever
   must succeed before a write belongs among the write's own plain inputs,
   and a write that only one branch needs belongs behind a `Lazy`.
 - **A failure can cancel a write.** Once the outputs are done, `Run` cancels
   the context, including for a write still running beside an input that
-  failed early. A write that must finish once started can use
-  `context.WithoutCancel(ctx)` with a timeout of its own; `Run` still waits
-  for it.
+  failed: a node fails as soon as one of its plain inputs does. A write that
+  must finish once started can use `context.WithoutCancel(ctx)` with a
+  timeout of its own; `Run` still waits for it.
 
 **Ordering within a run.** A read that must see a write can take the
 write's receipt as an input, only to wait for it:

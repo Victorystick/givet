@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"fmt"
+	"math"
 	"reflect"
 	"runtime/debug"
 	"sort"
@@ -151,7 +152,8 @@ func newOutput[T any](dst *T, sp *spec) RunOption {
 // A node doesn't get a goroutine until it is ready. pending counts its
 // inputs that haven't finished, and the goroutine that finishes the last
 // one runs the node next, or starts a goroutine for it if it already has
-// a node to run.
+// a node to run. A node whose plain input fails is ready at once, to fail
+// without waiting for the rest.
 type entry struct {
 	// Set before the node is ready, and read-only after.
 	sp      *spec    // nil for a finished-at-birth entry
@@ -159,6 +161,7 @@ type entry struct {
 	lazy    bool     // started by Lazy.Get, for instruments
 	created time.Time
 	pending atomic.Int32
+	depErr  error // a *DepError if a plain input failed; the node isn't called
 
 	mu       sync.Mutex
 	finished bool
@@ -187,6 +190,39 @@ func (e *entry) subscribe(w *entry) bool {
 	}
 	e.waiters = append(e.waiters, w)
 	return true
+}
+
+// inputFailed is the pending count of a node that has failed because of an
+// input. It is low enough that the inputs still to finish, or to be linked,
+// can't bring the count back to zero.
+const inputFailed = math.MinInt32 / 2
+
+// inputDone tells e that its input a has finished, and reports whether that
+// made e ready: a was the last input, or the first plain one to fail. It
+// returns true at most once per node.
+func (e *entry) inputDone(a *entry) bool {
+	if a.err != nil {
+		return e.failedInputDone(a)
+	}
+	return e.pending.Add(-1) == 0
+}
+
+// failedInputDone is inputDone for an input that failed. It isn't inlined
+// because that would enlarge step's stack frame enough that a node's
+// goroutine outgrows its initial stack, which slows BenchmarkRun by half.
+//
+//go:noinline
+func (e *entry) failedInputDone(a *entry) bool {
+	for i, d := range e.sp.deps {
+		if d.kind == plainDep && e.args[i] == a {
+			if e.pending.Swap(inputFailed) < 0 {
+				return false // another input failed first
+			}
+			e.depErr = &DepError{Type: d.typ, Err: a.err}
+			return true
+		}
+	}
+	return e.pending.Add(-1) == 0 // only a Try input, which may fail
 }
 
 // finish sets e's result and returns its waiters.
@@ -227,6 +263,8 @@ type run struct {
 	ctx context.Context
 	ins []Instrument
 
+	cancel context.CancelFunc // cancels ctx; called once the outputs are done
+
 	mu      sync.Mutex
 	entries map[reflect.Type]*entry
 	closed  bool // set once the outputs are done; no new nodes start after
@@ -237,11 +275,16 @@ type run struct {
 	nodes   sync.WaitGroup
 }
 
-// rootSpec is the node Run waits on, whose inputs are the outputs.
+// rootSpec is the node Run waits on, whose inputs are the outputs. It cancels
+// the run itself, since Run's own goroutine may be busy with a node that no
+// output is waiting for anymore.
 var rootSpec = &spec{
 	name:     "root",
 	plumbing: true,
-	call:     func(context.Context, *run, []*entry) (any, error) { return nil, nil },
+	call: func(_ context.Context, r *run, _ []*entry) (any, error) {
+		r.cancel()
+		return nil, nil
+	},
 }
 
 // Run evaluates the outputs given in opts, with the given seeds, and returns
@@ -253,9 +296,10 @@ var rootSpec = &spec{
 // from Validate, needed seeds that weren't supplied, conflicting seeds,
 // overlapping targets, misused labels) are returned before anything runs.
 //
-// When the outputs are done, Run cancels the context passed to the nodes
-// and waits for any node still running, so no goroutines outlive it as long
-// as nodes respect their context.
+// A node fails as soon as one of its plain inputs does, without waiting for
+// the others. When the outputs are done, Run cancels the context passed to
+// the nodes and waits for any node still running, so no goroutines outlive
+// it as long as nodes respect their context.
 func Run(ctx context.Context, reg *Registry, opts ...RunOption) error {
 	if err := reg.Validate(); err != nil {
 		return err
@@ -270,7 +314,7 @@ func Run(ctx context.Context, reg *Registry, opts ...RunOption) error {
 
 	ctx, cancel := context.WithCancel(ctx)
 	defer cancel()
-	r := &run{reg: reg, ctx: ctx, ins: c.instruments, entries: make(map[reflect.Type]*entry, len(c.seeds))}
+	r := &run{reg: reg, ctx: ctx, cancel: cancel, ins: c.instruments, entries: make(map[reflect.Type]*entry, len(c.seeds))}
 	for _, s := range c.seeds {
 		r.entries[s.typ] = finishedEntry(s.val, nil)
 	}
@@ -289,7 +333,6 @@ func Run(ctx context.Context, reg *Registry, opts ...RunOption) error {
 	}
 	r.drain(next)
 	root.wait(r.ctx)
-	cancel()
 	// From here on, start doesn't start new nodes: a Lazy kept past its
 	// node (or past Run) gets the context's error. Setting closed under mu
 	// orders every nodes.Add before the Wait below.
@@ -359,8 +402,8 @@ func (r *run) newNode(sp *spec, lazy bool, args []*entry, ready *[]*entry) *entr
 	return e
 }
 
-// link subscribes e to its unfinished inputs, or if there are none,
-// appends it to ready.
+// link subscribes e to its unfinished inputs. If there are none, or a plain
+// input has already failed, it appends e to ready.
 func (r *run) link(e *entry, args []*entry, ready *[]*entry) {
 	if len(r.ins) > 0 {
 		e.created = time.Now()
@@ -370,8 +413,9 @@ func (r *run) link(e *entry, args []*entry, ready *[]*entry) {
 	for _, a := range args {
 		if a != nil {
 			e.pending.Add(1)
-			if !a.subscribe(e) {
-				e.pending.Add(-1)
+			if !a.subscribe(e) && e.inputDone(a) {
+				*ready = append(*ready, e)
+				return
 			}
 		}
 	}
@@ -392,7 +436,7 @@ func (r *run) drain(e *entry) {
 // caller to run next.
 func (r *run) step(e *entry) (next *entry) {
 	for _, w := range e.finish(r.exec(e)) {
-		if w.pending.Add(-1) == 0 {
+		if w.inputDone(e) {
 			next = r.schedule(next, w)
 		}
 	}
@@ -410,20 +454,20 @@ func (r *run) schedule(next, w *entry) *entry {
 	return next
 }
 
-// exec calls e's spec once its inputs have finished. If a plain dependency
-// failed, or the run was cancelled, the spec is not called and e fails; a
-// failed Try dependency is passed to the spec instead.
+// exec calls the spec of e, which is ready. If a plain dependency failed, or
+// the run was cancelled, the spec is not called and e fails; a failed Try
+// dependency is passed to the spec instead.
 func (r *run) exec(e *entry) (any, error) {
 	sp := e.sp
 	if len(r.ins) == 0 || sp.plumbing {
-		if err := r.depErr(e); err != nil {
+		if err := r.skipErr(e); err != nil {
 			return nil, err
 		}
 		return r.call(r.ctx, sp, e.args)
 	}
 
 	called := time.Now()
-	waitErr := r.depErr(e)
+	waitErr := r.skipErr(e)
 
 	n := Node{Name: sp.name, Type: sp.typ, Output: sp.output, Lazy: e.lazy}
 	ctx := r.ctx
@@ -448,13 +492,12 @@ func (r *run) exec(e *entry) (any, error) {
 	return v, res.Err
 }
 
-// depErr returns a *DepError for the first plain dependency of e that
-// failed, or the context's error if the run has been cancelled.
-func (r *run) depErr(e *entry) error {
-	for i, d := range e.sp.deps {
-		if d.kind == plainDep && e.args[i].err != nil {
-			return &DepError{Type: d.typ, Err: e.args[i].err}
-		}
+// skipErr returns the error that e fails with instead of being called, if
+// any: that of a failed plain dependency, or the context's error if the run
+// has been cancelled. Other inputs of e may still be running if one failed.
+func (r *run) skipErr(e *entry) error {
+	if e.depErr != nil {
+		return e.depErr
 	}
 	return r.ctx.Err()
 }

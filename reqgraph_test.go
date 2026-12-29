@@ -615,3 +615,98 @@ func BenchmarkRunChain(b *testing.B) {
 		}
 	}
 }
+
+// A node fails as soon as a plain input does, and once that has failed every
+// output, the inputs still running are cancelled.
+func TestPlainFailureFailsFast(t *testing.T) {
+	type (
+		Bad  int
+		Slow int
+		Sum  int
+		Top  int
+	)
+	boom := errors.New("boom")
+	started := make(chan struct{})
+	var slowErr error
+	reg := NewRegistry()
+	Provide(reg, func(ctx context.Context, _ struct{}) (Slow, error) {
+		close(started)
+		select {
+		case <-ctx.Done():
+			slowErr = ctx.Err()
+			return 0, slowErr
+		case <-time.After(10 * time.Second):
+			return 1, nil
+		}
+	})
+	Provide(reg, func(ctx context.Context, _ struct{}) (Bad, error) {
+		<-started
+		return 0, boom
+	})
+	Provide(reg, func(ctx context.Context, in struct {
+		S Slow
+		B Bad
+	}) (Sum, error) {
+		t.Error("Sum was called despite a failed input")
+		return 0, nil
+	})
+	Provide(reg, func(ctx context.Context, in struct {
+		Sum Sum
+		S   Slow
+	}) (Top, error) {
+		t.Error("Top was called despite a failed input")
+		return 0, nil
+	})
+
+	var top Top
+	err := Run(context.Background(), reg, Into(&top))
+	if !errors.Is(err, boom) {
+		t.Errorf("err = %v, want %v", err, boom)
+	}
+	if !errors.Is(slowErr, context.Canceled) {
+		t.Errorf("Slow ended with %v, want context.Canceled", slowErr)
+	}
+}
+
+// One output failing fast doesn't cancel an input that another output needs.
+func TestFailFastKeepsOtherOutputs(t *testing.T) {
+	type (
+		Bad  int
+		Slow int
+		Sum  int
+	)
+	boom := errors.New("boom")
+	sumFailed := make(chan struct{})
+	reg := NewRegistry()
+	Provide(reg, func(ctx context.Context, _ struct{}) (Bad, error) { return 0, boom })
+	Provide(reg, func(ctx context.Context, _ struct{}) (Slow, error) {
+		select {
+		case <-sumFailed:
+			return 7, ctx.Err()
+		case <-time.After(10 * time.Second):
+			return 0, errors.New("Sum waited for Slow")
+		}
+	})
+	Provide(reg, func(ctx context.Context, in struct {
+		B Bad
+		S Slow
+	}) (Sum, error) {
+		return 0, nil
+	})
+
+	var (
+		slow Slow
+		seen bool
+	)
+	err := Run(context.Background(), reg,
+		Into(&slow),
+		Out(&seen, func(ctx context.Context, in struct{ S Try[Sum] }) (bool, error) {
+			close(sumFailed)
+			_, err := in.S.Get()
+			return errors.Is(err, boom), nil
+		}),
+	)
+	if err != nil || slow != 7 || !seen {
+		t.Errorf("err = %v, slow = %d, seen = %v; want nil, 7, true", err, slow, seen)
+	}
+}
